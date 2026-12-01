@@ -843,6 +843,8 @@ struct ChapterTextView: View {
         // without a `pageTurn`, and is swapped in place.
         .animation(ChapterPageTransition.animation(reduceMotion: reduceMotion),
                    value: pane.pageTurn.count)
+        // In a view of its own, so a miss re-evaluates that and nothing else.
+        .background { MissedWordTapFeedback(pane: pane) }
         // The identifier the XCUITests match on.
         .accessibilityIdentifier("reading.chapter-content")
     }
@@ -854,7 +856,41 @@ struct ChapterTextView: View {
     }
 }
 
+/// One light tap when a tap on text whose words are links — Underlined Words
+/// or Invisible — opens nothing (`ReaderPaneModel.missedWordTaps`): the word
+/// tapped has no entry. In Invisible nothing on the page says which words are
+/// links, so this is how a reader learns it (whether that is enough is issue
+/// #45). The simulator has no haptics; the trigger can be checked there, the
+/// feel only on a device.
+private struct MissedWordTapFeedback: View {
+    let pane: ReaderPaneModel
+
+    var body: some View {
+        Color.clear
+            .sensoryFeedback(.impact(weight: .light), trigger: pane.missedWordTaps)
+    }
+}
+
 private extension View {
+    /// Tells the pane of every tap on this text (`ReaderPaneModel.textTapped`),
+    /// and whether it landed on the glyphs `glyphs` recorded, so a tap that
+    /// opens no link can be told by a haptic. `enabled` where the text's words
+    /// are links (Underlined Words, Invisible).
+    ///
+    /// **Beside the text's own gestures, never instead of them**: a link still
+    /// opens, and says so (`linkTapped`) in the same pass, before the miss is
+    /// judged a turn later. Masked off where not `enabled`, not left out, so
+    /// the text's identity does not change with the mode.
+    func reportsMissedTaps(to pane: ReaderPaneModel, glyphs: TextGlyphStore,
+                           enabled: Bool) -> some View {
+        simultaneousGesture(
+            SpatialTapGesture().onEnded { tap in
+                pane.textTapped(onGlyphs: glyphs.contains(tap.location))
+            },
+            including: enabled ? .all : .none
+        )
+    }
+
     /// Reports a single-row verse while it is the topmost visible one.
     ///
     /// Lives in the VIEW because only the view knows where a row sits. Without
@@ -912,6 +948,8 @@ private extension View {
     /// to the system; a `.handled` with no handler behind it swallows the tap.
     func routesChapterLinks(to pane: ReaderPaneModel) -> some View {
         environment(\.openURL, OpenURLAction { url in
+            // Any link, ours or not: the tap was not a miss (`textTapped`).
+            pane.linkTapped()
             guard let link = InlineLink(url: url) else {
                 // Not one of ours — let the system have it. MHCC's own
                 // `sword://` scripture links arrive here.
@@ -972,12 +1010,38 @@ final class VerseLayoutStore: @unchecked Sendable {
     }
 }
 
+/// Where a text's glyphs were last drawn, for a tap to ask whether it landed on
+/// them (`ReaderPaneModel.textTapped`) rather than on the blank end of a line.
+///
+/// Each run's horizontal extent by its line's vertical one, as
+/// `VerseTrackingTextRenderer` records a verse's: the space between two words is
+/// inside a run, and the gap between lines inside a line's extent, so only a
+/// line's blank end and the text's padding are outside.
+final class TextGlyphStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var rects: [CGRect] = []
+
+    func replace(with rects: [CGRect]) {
+        lock.lock()
+        self.rects = rects
+        lock.unlock()
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return rects.contains { $0.contains(point) }
+    }
+}
+
 /// Draws the text unchanged and records where each verse's runs were laid out, for
 /// `VerseLayoutStore.verse(at:)` to answer with an offset from the top of the text.
 ///
 /// Internal rather than private so the unit tests can render through it.
 struct VerseTrackingTextRenderer: TextRenderer {
     let layoutStore: VerseLayoutStore?
+    /// Where every run was drawn, verse or not (`TextGlyphStore`).
+    var glyphStore: TextGlyphStore? = nil
 
     var animatableData: EmptyAnimatableData {
         get { EmptyAnimatableData() }
@@ -1006,11 +1070,18 @@ struct VerseTrackingTextRenderer: TextRenderer {
     /// and `testFlowingVerseTrackerNeverStepsBackwards`.
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         var fragments: [VerseLayoutFragment] = []
+        var glyphs: [CGRect] = []
         var order = 0
 
         for line in layout {
             let lineBounds = line.typographicBounds.rect
             for run in line {
+                if glyphStore != nil {
+                    let runBounds = run.typographicBounds.rect
+                    glyphs.append(CGRect(x: runBounds.minX, y: lineBounds.minY,
+                                         width: runBounds.width,
+                                         height: lineBounds.height))
+                }
                 if let verse = run[VerseTextAttribute.self]?.verse {
                     let runBounds = run.typographicBounds.rect
                     fragments.append(
@@ -1031,6 +1102,7 @@ struct VerseTrackingTextRenderer: TextRenderer {
             context.draw(line)
         }
         layoutStore?.replace(with: fragments)
+        glyphStore?.replace(with: glyphs)
     }
 }
 
@@ -1142,9 +1214,15 @@ private struct HeadingRow: View {
     let pane: ReaderPaneModel
     let style: ChapterTextRenderer.Style
 
+    @State private var glyphs = TextGlyphStore()
+
     var body: some View {
         Text(ChapterTextRenderer.text(for: heading, style: style,
                                       flashing: pane.flashedStrongsWord))
+            .textRenderer(VerseTrackingTextRenderer(layoutStore: nil, glyphStore: glyphs))
+            // A Psalm's title is tagged like its verses.
+            .reportsMissedTaps(to: pane, glyphs: glyphs,
+                               enabled: !heading.strongsWords.isEmpty)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, style.fontSize * 0.7)
             .padding(.bottom, style.fontSize * 0.3)
@@ -1161,7 +1239,8 @@ private struct ChapterRunsText: View {
     let text: Text
     let pane: ReaderPaneModel
     let style: ChapterTextRenderer.Style
-    /// Whether the text links Underlined Words' words (`strongsWords`).
+    /// Whether the text links Underlined Words' or Invisible's words
+    /// (`strongsWords`).
     ///
     /// **The text's identity, because a `Text` does not rebuild its
     /// accessibility links when only its links change.** Turning Underlined
@@ -1172,16 +1251,24 @@ private struct ChapterRunsText: View {
     /// links came right once the rows scrolled off screen and back). Numbers
     /// to and from either changes the text itself and was right. Keyed here,
     /// not on the row, whose identity is the verse the scroll position names.
+    /// Underlined Words to Invisible keeps the key, and needs nothing more:
+    /// the links are the same URLs, and only the underline changes (measured
+    /// 2026-11-27, iOS 27.2: the same 73 links, identifiers, labels and frames
+    /// in the hierarchy, and a tap opened its entry).
     var linksWords = false
     var verseLayoutStore: VerseLayoutStore?
+
+    @State private var glyphs = TextGlyphStore()
 
     var body: some View {
         text
             .lineSpacing(style.fontSize * (style.lineSpacingMultiple - 1))
             .textRenderer(
-                VerseTrackingTextRenderer(layoutStore: verseLayoutStore)
+                VerseTrackingTextRenderer(layoutStore: verseLayoutStore,
+                                          glyphStore: glyphs)
             )
             .textSelection(.enabled)
+            .reportsMissedTaps(to: pane, glyphs: glyphs, enabled: linksWords)
             .frame(maxWidth: .infinity, alignment: .leading)
             .routesChapterLinks(to: pane)
             .id(linksWords)

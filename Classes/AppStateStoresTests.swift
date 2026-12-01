@@ -6951,28 +6951,74 @@ final class AppStateStoresTests: XCTestCase {
         }
     }
 
+    /// A tap on the text that no link takes is a miss, told by a light haptic;
+    /// one a link takes, in either order within the touch, is not, and nor is
+    /// one on the blank end of a line.
+    @MainActor
+    func testATapThatOpensNoLinkIsAMiss() async {
+        let pane = ReaderPaneModel(mode: .bible)
+        @MainActor func settle() async {
+            // `textTapped` judges a turn later; two hops are past it.
+            await Task.yield()
+            await Task.yield()
+        }
+
+        pane.textTapped(onGlyphs: true)
+        await settle()
+        XCTAssertEqual(pane.missedWordTaps, 1, "A tap on a plain word was not a miss.")
+
+        pane.textTapped(onGlyphs: false)
+        await settle()
+        XCTAssertEqual(pane.missedWordTaps, 1, "A tap beside the text was a miss.")
+
+        // The link's action after the tap's end, in the same turn.
+        pane.textTapped(onGlyphs: true)
+        pane.linkTapped()
+        await settle()
+        XCTAssertEqual(pane.missedWordTaps, 1, "A tap a link took was a miss.")
+
+        // And before it.
+        pane.linkTapped()
+        pane.textTapped(onGlyphs: true)
+        await settle()
+        XCTAssertEqual(pane.missedWordTaps, 1, "A tap a link took first was a miss.")
+    }
+
+    /// Where a text's glyphs were drawn: inside a run, between two words, but
+    /// not past the end of the line.
+    func testTheGlyphStoreAnswersWhetherATapLandedOnText() {
+        let store = TextGlyphStore()
+        XCTAssertFalse(store.contains(CGPoint(x: 5, y: 5)))
+        store.replace(with: [CGRect(x: 0, y: 0, width: 300, height: 24),
+                             CGRect(x: 0, y: 24, width: 120, height: 24)])
+        XCTAssertTrue(store.contains(CGPoint(x: 290, y: 10)))
+        XCTAssertTrue(store.contains(CGPoint(x: 60, y: 30)))
+        XCTAssertFalse(store.contains(CGPoint(x: 200, y: 30)),
+                       "The blank end of a line counted as text.")
+    }
+
     /// A tapped word is flashed for `strongsFlashDuration` and then let go; a
-    /// second tap moves the flash, and the first tap's fade cannot end the
+    /// second tap moves the flash, and the first tap's timer cannot end the
     /// second one early.
     @MainActor
-    func testATappedWordFlashesUntilItFades() async throws {
+    func testATappedWordFlashesForItsDuration() async throws {
         let pane = ReaderPaneModel(mode: .bible)
         XCTAssertNil(pane.flashedStrongsWord)
 
         pane.flashStrongsWord(3)
         XCTAssertEqual(pane.flashedStrongsWord, 3)
-        let first = try XCTUnwrap(pane.strongsFlashFade)
+        let first = try XCTUnwrap(pane.strongsFlashTimer)
         let started = ContinuousClock.now
         pane.flashStrongsWord(5)
         XCTAssertEqual(pane.flashedStrongsWord, 5)
-        // The first fade was cancelled: it returns at once, and leaves the
+        // The first timer was cancelled: it returns at once, and leaves the
         // second word flashing.
         await first.value
         XCTAssertEqual(pane.flashedStrongsWord, 5,
-                       "The first tap's fade ended the second tap's flash.")
+                       "The first tap's timer ended the second tap's flash.")
 
-        await pane.strongsFlashFade?.value
-        XCTAssertNil(pane.flashedStrongsWord, "The flash did not fade.")
+        await pane.strongsFlashTimer?.value
+        XCTAssertNil(pane.flashedStrongsWord, "The flash did not end.")
         XCTAssertGreaterThanOrEqual(ContinuousClock.now - started,
                                     ReaderPaneModel.strongsFlashDuration)
     }

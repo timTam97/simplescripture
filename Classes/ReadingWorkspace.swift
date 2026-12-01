@@ -1177,23 +1177,59 @@ final class ReaderPaneModel {
         route(link)
     }
 
+    /// Taps on text whose words are links (Underlined Words, Invisible) that
+    /// no link took: each is a light haptic (`MissedWordTapFeedback`), saying
+    /// the word tapped has no entry. Counted by `textTapped`.
+    private(set) var missedWordTaps = 0
+    @ObservationIgnored private var lastLinkTap: ContinuousClock.Instant?
+
+    /// How close to a tap a link must have opened for the tap to be the
+    /// link's. A link's action and the tap's end arrive in the same touch, in
+    /// either order (`textTapped`).
+    static let linkTapWindow: Duration = .milliseconds(250)
+
+    /// A link in this pane's text was tapped (`routesChapterLinks`).
+    func linkTapped() {
+        lastLinkTap = .now
+    }
+
+    /// A tap on the text ended: on its glyphs, or on the blank end of a line.
+    /// On the glyphs, and with no link opened by the same touch, it is a miss
+    /// (`missedWordTaps`).
+    ///
+    /// Judged one main-queue turn later, not now: the text's own link gesture
+    /// and this tap end in the same pass, in an order SwiftUI does not
+    /// promise, so the link may not have said so yet.
+    func textTapped(onGlyphs: Bool) {
+        guard onGlyphs else { return }
+        let tapped = ContinuousClock.now
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let link = self.lastLinkTap,
+               link > tapped - Self.linkTapWindow { return }
+            self.missedWordTaps += 1
+        }
+    }
+
     /// The Strong's word (`StrongsWordLink.id`) being flashed after a tap, nil
     /// when none is. The rows read it, so setting it redraws them with the word
     /// highlighted.
     var flashedStrongsWord: Int?
-    /// The wait that ends the flash showing; internal so a test can await it.
-    @ObservationIgnored private(set) var strongsFlashFade: Task<Void, Never>?
+    /// The wait that ends the flash; internal so a test can await it.
+    @ObservationIgnored private(set) var strongsFlashTimer: Task<Void, Never>?
 
-    /// How long a tapped word stays highlighted.
+    /// How long a tapped word stays highlighted. It goes in one frame, with
+    /// no fade, about 50 ms after this (the main actor is busy presenting the
+    /// popup): on screen for 497 ms (measured 2026-12-01, iOS 27.2).
     static let strongsFlashDuration: Duration = .milliseconds(450)
 
     /// Highlights the word a tap landed on for a moment, so the reader can see
-    /// which one it was. A second tap before the first has faded moves it, and
-    /// the first one's fade is cancelled, so it cannot end the second early.
+    /// which one it was. A second tap before the first has ended moves it, and
+    /// the first one's timer is cancelled, so it cannot end the second early.
     func flashStrongsWord(_ id: Int) {
-        strongsFlashFade?.cancel()
+        strongsFlashTimer?.cancel()
         flashedStrongsWord = id
-        strongsFlashFade = Task { @MainActor [weak self] in
+        strongsFlashTimer = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.strongsFlashDuration)
             guard !Task.isCancelled, let self else { return }
             self.flashedStrongsWord = nil
