@@ -559,7 +559,14 @@ enum ChapterTextRenderer {
     }
 
     /// The background a tapped word is flashed with (`flashStrongsWord`).
-    static let strongsFlashColour = Color.accentColor.opacity(0.35)
+    ///
+    /// **System blue, not `Color.accentColor`.** The app sets no accent, so
+    /// the two draw alike, but the accent is the tint, and UIKit dims the tint
+    /// to grey under a presented sheet: the tap opens the study popup, and the
+    /// flash went from blue to a dark grey box within 150 ms of the sheet
+    /// starting up, for most of its 450 ms (MEASURED, iOS 27.2, dark mode,
+    /// frame by frame from a screen recording). `.blue` is not the tint.
+    static let strongsFlashColour = Color.blue.opacity(0.35)
 
     /// The word a tap has just landed on (`ReaderPaneModel.flashStrongsWord`),
     /// every piece of it, among `words` (the text's `strongsWords`).
