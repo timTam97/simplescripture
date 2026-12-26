@@ -340,6 +340,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         )
         let word = strongsWordLink("pslink://strongsword/H07225")
         let marker = app.links["pslink://strongs/Hebrew/07225"]
+        let invisibleLabel = "invisible (tap for Strongs)"
 
         chooseStrongsDisplay("Underlined Words")
         XCTAssertTrue(word.waitForExistence(timeout: 10),
@@ -358,18 +359,18 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         XCTAssertFalse(word.exists, "Off left the words linked")
 
         // Invisible from Off puts the links in, and Off takes them out again.
-        chooseStrongsDisplay("Invisible", from: "Off")
+        chooseStrongsDisplay(invisibleLabel, from: "Off")
         XCTAssertTrue(word.waitForExistence(timeout: 10),
                       "Invisible did not make \"In the beginning\" a link")
         XCTAssertFalse(marker.exists, "Invisible drew the numbers")
-        chooseStrongsDisplay("Off", from: "Invisible")
+        chooseStrongsDisplay("Off", from: invisibleLabel)
         XCTAssertTrue(word.waitForNonExistence(timeout: 10),
                       "Off from Invisible left the words' links in the hierarchy")
 
         // Underlined Words to Invisible keeps the links, and they still work.
         chooseStrongsDisplay("Underlined Words", from: "Off")
         XCTAssertTrue(word.waitForExistence(timeout: 10))
-        chooseStrongsDisplay("Invisible", from: "Underlined Words")
+        chooseStrongsDisplay(invisibleLabel, from: "Underlined Words")
         XCTAssertTrue(word.waitForExistence(timeout: 10),
                       "Underlined Words to Invisible took the words' links away")
         XCTAssertFalse(marker.exists, "Invisible drew the numbers")
@@ -377,7 +378,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         // The row reads the choice it was left on.
         openReadingOverflowMenu()
         XCTAssertTrue(strongsDisplayRow.waitForExistence(timeout: 5))
-        XCTAssertEqual(strongsDisplayRow.label, "Strong's Numbers, Invisible")
+        XCTAssertEqual(strongsDisplayRow.label, "Strong's Numbers, \(invisibleLabel)")
         dismissMenu()
 
         word.tap()

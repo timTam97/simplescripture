@@ -21,12 +21,16 @@ page turns. With Reduce Motion turned on in iOS Settings, chapters fade
 instead of sliding. Switch between Bible and Commentary to read the passage
 or Matthew Henry's notes.
 
-Reading options include red-letter text, headings, footnotes, Strong's numbers
-and morphology where the selected resource supplies them. Strong's Numbers
-offers three choices: Off, Numbers, and Underlined Words. With Numbers, each
-tagged word is followed by its number; tap the number to open its dictionary
-entry. With Underlined Words, the numbers are hidden and each tagged word or
-phrase is underlined; tap the word to open its entry. When a word translates
+In the KJV, tap a tagged word or phrase to open its Hebrew or Greek dictionary
+entry. On first launch, **invisible (tap for Strongs)** shows the words as
+ordinary text. The word you tap briefly flashes blue as its entry opens.
+To change the display, open the reader's menu and choose **Strong's Numbers**.
+**Underlined Words** marks the words you can tap. **Numbers** shows a tappable
+number after each tagged word or phrase. **Off** turns off Strong's links
+and numbers. The app remembers your choice. Reset restores the default.
+
+Reading options also include red-letter text, headings, footnotes and
+morphology where the selected resource supplies them. When a word translates
 more than one original word, the entry offers each of its numbers at the top.
 A few numbers have no English word of their own (such as a Greek article) and
 appear only with Numbers. Links inside an entry let you continue your word
