@@ -265,6 +265,37 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
         }
     }
 
+    /// The Red Letter row colours the English under Christ's words, and neither
+    /// the Greek above it nor the narrator's words in the same verse.
+    @MainActor
+    func testTheRedLetterRowColoursTheEnglishUnderChristsWords() throws {
+        // `redShare` knows the red of light mode.
+        let appearance = XCUIDevice.shared.appearance
+        XCUIDevice.shared.appearance = .light
+        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = appearance }
+        relaunchWithTheWordsShown()
+        open("John 3", verse: 3)
+        XCTAssertEqual(try verseAtTheTopOfTheReader()?.verse, 3)
+
+        let answered = word(3, 0), verily = word(3, 6)
+        XCTAssertTrue(answered.label.hasPrefix("Answered, "), answered.label)
+        XCTAssertTrue(verily.label.hasPrefix("Amen, "), verily.label)
+        let found = redShare(of: verily) > 0
+        addTeardownBlock { @MainActor in
+            if (self.redShare(of: verily) > 0) != found { self.tapInTheMenu("Red Letter") }
+        }
+        if found { tapInTheMenu("Red Letter") }
+        XCTAssertEqual(redShare(of: verily), 0, "A gloss is red with Red Letter off.")
+
+        tapInTheMenu("Red Letter")
+        XCTAssertGreaterThan(redShare(of: verily), 0.005, "The gloss of Christ's word is not red.")
+        XCTAssertEqual(redShare(of: verily, top: 0.6), 0, "The Greek is red.")
+        XCTAssertEqual(redShare(of: answered), 0, "The narrator's word is red.")
+
+        tapInTheMenu("Red Letter")
+        XCTAssertEqual(redShare(of: verily), 0, "Red Letter went off and left a gloss red.")
+    }
+
     /// A bookmark colours its verse's KJV line, not the words under it, and the
     /// colour is there again after paging away and back.
     @MainActor
@@ -432,9 +463,10 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
                        "\(gesture) from a word opened its popup.")
     }
 
-    /// How much of an element is pure red as drawn, from 0 to 1.
+    /// How much of an element is pure red as drawn, from 0 to 1: of all of it, or
+    /// of the part of its height from the top that `top` gives.
     @MainActor
-    private func redShare(of element: XCUIElement) -> Double {
+    private func redShare(of element: XCUIElement, top: Double = 1) -> Double {
         guard let image = element.screenshot().image.cgImage else {
             XCTFail("There is no picture of \(element).")
             return 0
@@ -447,9 +479,10 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
         context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let red = stride(from: 0, to: pixels.count, by: 4).count {
+        let count = width * Int(Double(height) * top)
+        let red = stride(from: 0, to: count * 4, by: 4).count {
             pixels[$0] > 200 && pixels[$0 + 1] < 80 && pixels[$0 + 2] < 80
         }
-        return Double(red) / Double(width * height)
+        return Double(red) / Double(count)
     }
 }

@@ -247,6 +247,9 @@ final class ReaderPaneModel {
     /// Whether each original word shows its parsing under it: the Morph row,
     /// which does the same for the KJV's words.
     private(set) var showsInterlinearParsing = false
+    /// Whether the glosses of Christ's words are red: the Red Letter row, which
+    /// makes them so in the KJV line.
+    private(set) var showsInterlinearRedLetters = false
 
     /// What the reader's rows are. `ChapterTextView` keys its lazy stack on it.
     enum RowLayout: Hashable {
@@ -656,6 +659,7 @@ final class ReaderPaneModel {
         // same parsings again, in the middle of the sentence.
         var options = PSContentReader.shared.options(forModule: module)
         if interlinear != nil { options.morphs = false }
+        showsInterlinearRedLetters = options.redLetter
         // Re-resolve font/size, but carry the search highlight across — rebuilding
         // the style from defaults alone would silently drop it.
         var style = ChapterTextRenderer.Style.current()

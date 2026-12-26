@@ -263,6 +263,7 @@ struct InterlinearWordsView: View {
     let words: [InterlinearWord]
     let metrics: InterlinearMetrics
     let showsParsing: Bool
+    let showsRedLetters: Bool
     let pane: ReaderPaneModel
 
     var body: some View {
@@ -280,6 +281,7 @@ struct InterlinearWordsView: View {
                 InterlinearWordCell(
                     word: word, metrics: metrics, originalFont: font,
                     showsParsing: showsParsing,
+                    isRed: showsRedLetters && word.isWordOfChrist,
                     isSearched: InterlinearText.isMarked(word, forSearch: searched),
                     isFlashed: word.id == flashed
                 )
@@ -315,6 +317,8 @@ private struct InterlinearWordCell: View {
     let metrics: InterlinearMetrics
     let originalFont: UIFont
     let showsParsing: Bool
+    /// Whether its gloss is in red letters.
+    let isRed: Bool
     /// Whether it carries a number the open search result is for.
     let isSearched: Bool
     /// Whether a tap has just landed on it.
@@ -324,7 +328,7 @@ private struct InterlinearWordCell: View {
         // The flash goes over the search's yellow, and takes its black text with
         // it, for the reasons in `ChapterTextRenderer.flashStrongsWord`.
         Text(InterlinearText.cell(for: word, metrics: metrics, originalFont: originalFont,
-                                  showsParsing: showsParsing,
+                                  showsParsing: showsParsing, isRed: isRed,
                                   isMarked: isSearched && !isFlashed))
             // The lines start where the script does.
             .multilineTextAlignment(metrics.script.isRightToLeft ? .trailing : .leading)
@@ -377,10 +381,11 @@ enum InterlinearText {
     }
 
     /// `isMarked` puts a search's highlight on the original word, in the colours
-    /// the KJV's words get (`ChapterTextRenderer.jacket`).
+    /// the KJV's words get (`ChapterTextRenderer.jacket`). `isRed` is for the gloss
+    /// alone: the red is the English Bible's, and the other lines are not English.
     static func cell(for word: InterlinearWord, metrics: InterlinearMetrics,
                      originalFont: UIFont, showsParsing: Bool,
-                     isMarked: Bool = false) -> AttributedString {
+                     isRed: Bool = false, isMarked: Bool = false) -> AttributedString {
         var out = AttributedString(word.original)
         out.font = Font(metrics.font(for: word.original, from: originalFont))
         out.foregroundColor = isMarked ? .black : .primary
@@ -398,7 +403,7 @@ enum InterlinearText {
         transliteration.foregroundColor = .secondary
         add(transliteration)
 
-        var gloss = Self.gloss(of: word)
+        var gloss = Self.gloss(of: word, isRed: isRed)
         gloss.font = .custom(metrics.fontName, fixedSize: metrics.glossSize)
         add(gloss)
 
@@ -412,11 +417,14 @@ enum InterlinearText {
     }
 
     /// A word's gloss without its angle brackets, what stood between them set
-    /// back in grey. In no font: a cell and the study popup set their own.
-    static func gloss(of word: InterlinearWord) -> AttributedString {
-        glossPieces(word.gloss).reduce(into: AttributedString()) { gloss, piece in
+    /// back in grey, or in red letters in a fainter red. In no font: a cell and
+    /// the study popup set their own.
+    static func gloss(of word: InterlinearWord, isRed: Bool = false) -> AttributedString {
+        let colour: Color = isRed ? .wordOfChrist : .primary
+        let faint: Color = isRed ? .wordOfChrist.opacity(0.7) : .secondary
+        return glossPieces(word.gloss).reduce(into: AttributedString()) { gloss, piece in
             var text = AttributedString(piece.text)
-            text.foregroundColor = piece.isUntranslated ? .secondary : .primary
+            text.foregroundColor = piece.isUntranslated ? faint : colour
             gloss += text
         }
     }

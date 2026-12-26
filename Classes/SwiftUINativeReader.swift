@@ -776,6 +776,7 @@ struct ChapterTextView: View {
         // would show the new chapter's Hebrew under the old chapter's verse.
         let interlinear = pane.interlinear
         let showsParsing = pane.showsInterlinearParsing
+        let showsRedLetters = pane.showsInterlinearRedLetters
 
         GeometryReader { proxy in
             let interlinearMetrics = interlinear.map {
@@ -796,7 +797,8 @@ struct ChapterTextView: View {
                                      words: interlinear?.words[verse.number],
                                      titleWords: verse.number == 1
                                          ? interlinear?.words[0] : nil,
-                                     showsParsing: showsParsing)
+                                     showsParsing: showsParsing,
+                                     showsRedLetters: showsRedLetters)
                                 .id(verse.number)
                                 .tracksTopmostVerse(verse.number, pane: pane,
                                                     surface: surface)
@@ -1347,6 +1349,7 @@ private struct VerseRow: View {
     let words: [InterlinearWord]?
     let titleWords: [InterlinearWord]?
     let showsParsing: Bool
+    let showsRedLetters: Bool
 
     var body: some View {
         let titleHeading = verse.headings.lastIndex(where: \.isCanonical)
@@ -1385,7 +1388,8 @@ private struct VerseRow: View {
     private func original(_ words: [InterlinearWord]?) -> some View {
         if let interlinear, let words {
             InterlinearWordsView(words: words, metrics: interlinear,
-                                 showsParsing: showsParsing, pane: pane)
+                                 showsParsing: showsParsing,
+                                 showsRedLetters: showsRedLetters, pane: pane)
                 .padding(.top, interlinear.gapAboveWords)
                 .padding(.bottom, interlinear.gapAfterVerse)
         }

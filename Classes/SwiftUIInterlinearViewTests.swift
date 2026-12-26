@@ -163,7 +163,8 @@ final class SwiftUIInterlinearViewTests: XCTestCase {
                            width: CGFloat?) -> CGSize {
         let view = InterlinearWordsView(
             words: words, metrics: metrics(20, width: width ?? 370, script: script),
-            showsParsing: false, pane: ReaderPaneModel(mode: .bible)
+            showsParsing: false, showsRedLetters: false,
+            pane: ReaderPaneModel(mode: .bible)
         )
         guard let width else {
             return UIHostingController(rootView: view.fixedSize())
@@ -263,6 +264,30 @@ final class SwiftUIInterlinearViewTests: XCTestCase {
         let colours = cell.runs.map { (String(cell[$0.range].characters), $0.foregroundColor) }
         XCTAssertTrue(colours.contains { $0.0 == "and " && $0.1 == .primary })
         XCTAssertTrue(colours.contains { $0.0 == "obj." && $0.1 == .secondary })
+    }
+
+    /// Red letters are the English's: the gloss is in the KJV line's red, an
+    /// untranslated word in it in a fainter one, and no other line of the cell is.
+    func testRedLettersColourTheGlossAlone() {
+        let page = metrics(20, width: 370)
+        let god = word("θεοῦ", transliteration: "theou", gloss: "<the> of God", parsing: "N-GSM")
+        let colours = { (isRed: Bool) in
+            let cell = InterlinearText.cell(for: god, metrics: page, originalFont: page.originalFont,
+                                            showsParsing: true, isRed: isRed)
+            return cell.runs.reduce(into: [String: Color]()) { colours, run in
+                let text = String(cell[run.range].characters)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { colours[text] = run.foregroundColor }
+            }
+        }
+        XCTAssertEqual(colours(true), [
+            "θεοῦ": .primary, "theou": .secondary, "the": .wordOfChrist.opacity(0.7),
+            "of God": .wordOfChrist, "N-GSM": .secondary,
+        ])
+        XCTAssertEqual(colours(false), [
+            "θεοῦ": .primary, "theou": .secondary, "the": .secondary,
+            "of God": .primary, "N-GSM": .secondary,
+        ])
     }
 
     /// A search's mark is the KJV line's, black on yellow, on the original word

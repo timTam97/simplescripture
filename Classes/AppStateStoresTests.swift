@@ -6677,7 +6677,7 @@ final class AppStateStoresTests: XCTestCase {
             let keys = [
                 Defaults.interlinearPreference, Defaults.morphPreference,
                 Defaults.strongsPreference, Defaults.strongsUnderlinePreference,
-                Defaults.strongsInvisiblePreference,
+                Defaults.strongsInvisiblePreference, Defaults.redLetterPreference,
             ].map { standard.psModuleKey($0, BundledModules.bible) }
             let saved = keys.map { standard.object(forKey: $0) }
             defer {
@@ -6729,6 +6729,30 @@ final class AppStateStoresTests: XCTestCase {
                 XCTAssertEqual(draw(morph: morph, interlinear: true), plain)
                 XCTAssertEqual(bible.showsInterlinearParsing, morph)
             }
+        }
+    }
+
+    /// The Red Letter row is read for the glosses as it is for the KJV line. The
+    /// words say which are Christ's either way. That a gloss is then drawn red is
+    /// for `InterlinearUITests`.
+    @MainActor
+    func testTheRedLetterRowReachesTheBiblePane() throws {
+        try withInterlinearOn { standard, workspace in
+            let bible = workspace.bible
+            let key = standard.psModuleKey(Defaults.redLetterPreference, BundledModules.bible)
+            for isOn in [true, false, true] {
+                standard.set(isOn, forKey: key)
+                workspace.redisplay(pane: .bible, restore: .verse)
+                XCTAssertEqual(bible.showsInterlinearRedLetters, isOn)
+                XCTAssertEqual(bible.document.verses.flatMap(\.runs)
+                    .contains { $0.style.contains(.wordOfChrist) }, isOn)
+                XCTAssertTrue(try words(16, in: workspace).allSatisfy(\.isWordOfChrist))
+                XCTAssertFalse(try words(4, in: workspace).contains(where: \.isWordOfChrist))
+            }
+            // Never chosen, it is off, as the KJV line's is.
+            standard.removeObject(forKey: key)
+            workspace.redisplay(pane: .bible, restore: .verse)
+            XCTAssertFalse(bible.showsInterlinearRedLetters)
         }
     }
 

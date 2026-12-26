@@ -2,7 +2,8 @@
 
 `build_interlinear.py` makes `Resources/PSInterlinear.sqlite`: for every verse of the
 KJV, the Hebrew, Aramaic or Greek words behind it. Each word has a transliteration, a
-short English gloss, its Strong's numbers and its parsing.
+short English gloss, its Strong's numbers and its parsing, and says whether it is one of
+the words of Christ.
 
 It is made from STEPBible's data, and is needed again only to change the database.
 
@@ -27,7 +28,7 @@ STEPBible's tables, a field would be empty or hold a separator, or a line of the
 correction tables does not fit the source or changes nothing.
 
 `PSContent.sqlite` is only read: for the KJV's list of verses, the Strong's numbers it
-gives each word, and the numbers the app's lexicons have.
+gives each word, the words it has in red, and the numbers the app's lexicons have.
 
 ## The source
 
@@ -137,6 +138,23 @@ The New Testament:
   - `Ἰερουσαλήμ` is a feminine singular everywhere.
 - Punctuation and accents are settled again where the words around a word have changed.
 - The transliteration is made afresh for every word, by the source's own scheme.
+- Each word says whether it is one of the words of Christ, which the source does not. They
+  are the ones that CrossWire's KJV module has in red.
+
+## The words of Christ
+
+The KJV has red letters in 2,028 verses. In 1,401 the whole verse is red, and so is all of
+its Greek. The other 627 have a narrator or another speaker as well. `words_of_christ` cuts
+the Greek of those into the same runs as the English, where the cuts put the fewest words in
+a run of the other colour than the KJV's word of the same Strong's number. An article goes
+with the word after it, and `δέ` or `γάρ` with the word before.
+
+`ὅτι` that only opens the speech ("he said that") is the narrator's, unless the KJV has a red
+"That" for it (Luke 6:5).
+
+The 627 verses were also labelled by reading them, without sight of these results, and every
+word came out the same (2026-12-27; AI readers, one to a verse). So there is no table of corrections. Read the verses
+again if the rule or the Greek changes: 32,836 words are marked.
 
 ## The database
 
@@ -156,5 +174,6 @@ one record a word, in reading order. U+001E divides the records and U+001F the f
 5. Strong's numbers as the app's links spell them (`H07225`, `G2316`), divided by spaces;
    may be empty
 6. the parsing code, a key of `parsings`
+7. `1` for one of the words of Christ, and otherwise empty
 
 `PSInterlinearStore.swift` reads it, and refuses another `schemaVersion`.

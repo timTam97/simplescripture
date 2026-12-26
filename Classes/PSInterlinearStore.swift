@@ -4,10 +4,11 @@
 //
 //  Read-only access to the interlinear database (Resources/PSInterlinear.sqlite):
 //  the Hebrew, Aramaic or Greek words of every KJV verse, each with its
-//  transliteration, an English gloss, its Strong's numbers and its parsing.
+//  transliteration, an English gloss, its Strong's numbers, its parsing and
+//  whether it is Christ's.
 //  `tools/interlinear/` builds the file and says where its content comes from.
 //
-//  Schema v1:
+//  Schema v2:
 //
 //    content_meta(key, value)       -- schemaVersion, module, counts, source
 //    chapters(book_osis, chapter, raw_size, blob)
@@ -15,13 +16,15 @@
 //
 //  A chapter's blob is zlib-with-header, like PSContent.sqlite's, and `raw_size`
 //  is its exact inflated length. Inflated it is one record per word, in reading
-//  order, split on U+001E; a record is six fields split on U+001F:
+//  order, split on U+001E; a record is seven fields split on U+001F:
 //
-//    verse, original, transliteration, gloss, Strong's numbers, parsing code
+//    verse, original, transliteration, gloss, Strong's numbers, parsing code,
+//    "1" for a word of Christ's
 //
 //  The verse is the KJV's, 0 for the words of a Psalm's title. The numbers are
 //  separated by spaces and spelled as the KJV module spells them (`H0430`,
-//  `H01254`, `G2316`). The last two fields may be empty.
+//  `H01254`, `G2316`). The last three fields may be empty. Christ's words are the
+//  ones the KJV module has in red, found in the Greek when the file is built.
 //
 //  FAILURE POLICY. The Bible reads without this file, so nothing here is fatal,
 //  unlike PSContentStore. A file that is missing, unreadable or of another
@@ -57,6 +60,8 @@ struct InterlinearWord: Identifiable, Equatable, Hashable {
     /// the lexicons do not have.
     let strongs: [String]
     let parsing: InterlinearParsing?
+    /// Whether it is one of the words of Christ, which the KJV prints in red.
+    var isWordOfChrist = false
 }
 
 /// The original words of one chapter.
@@ -76,7 +81,7 @@ struct InterlinearChapter: Equatable {
 
 final class PSInterlinearStore: @unchecked Sendable {
 
-    static let expectedSchemaVersion = 1
+    static let expectedSchemaVersion = 2
 
     /// The store over the bundled file, nil when it is missing or unusable.
     static let shared: PSInterlinearStore? = {
@@ -245,9 +250,9 @@ final class PSInterlinearStore: @unchecked Sendable {
         for (index, record) in records.enumerated() {
             let fields = record.split(separator: 0x1F, omittingEmptySubsequences: false)
                 .map { String(Substring($0)) }
-            guard fields.count == 6, let verse = Int(fields[0]), verse >= 0,
+            guard fields.count == 7, let verse = Int(fields[0]), verse >= 0,
                   !fields[1].isEmpty else {
-                fail("\(name): word \(index) is not a verse and five fields")
+                fail("\(name): word \(index) is not a verse and six fields")
                 return nil
             }
             let parsing = parsings[fields[5]]
@@ -261,7 +266,8 @@ final class PSInterlinearStore: @unchecked Sendable {
                 transliteration: fields[2],
                 gloss: fields[3],
                 strongs: fields[4].split(separator: " ").map(String.init),
-                parsing: parsing
+                parsing: parsing,
+                isWordOfChrist: fields[6] == "1"
             ))
         }
         // A chapter is in one script or the other, whichever its words are in.

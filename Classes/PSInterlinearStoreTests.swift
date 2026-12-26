@@ -7,6 +7,7 @@
 //
 
 import XCTest
+import CryptoKit
 import SQLite3
 import zlib
 @testable import SimpleScripture
@@ -18,19 +19,19 @@ final class PSInterlinearStoreTests: XCTestCase {
     private struct Chapter {
         var book: String
         var number: Int
-        /// One per word, its six fields.
+        /// One per word, its seven fields.
         var words: [[String]]
         /// What `raw_size` says; the true size when nil.
         var rawSize: Int?
     }
 
     private static let genesis = Chapter(book: "Gen", number: 1, words: [
-        ["1", "בְּרֵאשִׁ֖ית", "bereshit", "in beginning", "H07225", "HR/Ncfsa"],
-        ["1", "בָּרָ֣א", "bara", "he created", "H01254", "HVqp3ms"],
-        ["2", "אֵ֥ת", "et", "<obj.>", "", ""],
+        ["1", "בְּרֵאשִׁ֖ית", "bereshit", "in beginning", "H07225", "HR/Ncfsa", ""],
+        ["1", "בָּרָ֣א", "bara", "he created", "H01254", "HVqp3ms", ""],
+        ["2", "אֵ֥ת", "et", "<obj.>", "", "", ""],
     ])
 
-    private func makeFile(chapters: [Chapter], schemaVersion: String? = "1",
+    private func makeFile(chapters: [Chapter], schemaVersion: String? = "2",
                           module: String? = "KJV") throws -> String {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("interlinear-\(UUID().uuidString).sqlite")
@@ -78,7 +79,7 @@ final class PSInterlinearStoreTests: XCTestCase {
 
     // MARK: - The format
 
-    func testAWordCarriesItsSixFields() throws {
+    func testAWordCarriesItsFields() throws {
         let store = try XCTUnwrap(PSInterlinearStore(path: makeFile(chapters: [Self.genesis])))
         XCTAssertTrue(store.hasModule("KJV"))
         XCTAssertFalse(store.hasModule("MHCC"))
@@ -106,8 +107,9 @@ final class PSInterlinearStoreTests: XCTestCase {
                 )
             ),
         ])
-        // An id counts over the chapter, not the verse. The last two fields may
-        // be empty: a word no lexicon has, and one with no parsing.
+        // An id counts over the chapter, not the verse. The last three fields may
+        // be empty: a word no lexicon has, one with no parsing, and one that is
+        // not Christ's.
         XCTAssertEqual(chapter.words[2], [
             InterlinearWord(id: 2, verse: 2, original: "אֵ֥ת", transliteration: "et",
                             gloss: "<obj.>", strongs: [], parsing: nil),
@@ -117,14 +119,15 @@ final class PSInterlinearStoreTests: XCTestCase {
     func testTheScriptAndSeveralNumbersOnAWord() throws {
         let store = try XCTUnwrap(PSInterlinearStore(path: makeFile(chapters: [
             Chapter(book: "John", number: 3, words: [
-                ["16", "οὕτως", "houtōs", "thus", "G3779", ""],
-                ["16", "κἀγώ", "kagō", "and I", "G2532 G1473", ""],
+                ["16", "οὕτως", "houtōs", "thus", "G3779", "", "1"],
+                ["16", "κἀγώ", "kagō", "and I", "G2532 G1473", "", ""],
             ]),
         ])))
         let chapter = try XCTUnwrap(store.chapter(bookOsis: "John", chapter: 3))
         XCTAssertEqual(chapter.script, .greek)
         XCTAssertFalse(chapter.script.isRightToLeft)
         XCTAssertEqual(chapter.words[16]?.map(\.strongs), [["G3779"], ["G2532", "G1473"]])
+        XCTAssertEqual(chapter.words[16]?.map(\.isWordOfChrist), [true, false])
     }
 
     /// The store keeps the last two chapters it read. The third pushes out the one
@@ -132,7 +135,7 @@ final class PSInterlinearStoreTests: XCTestCase {
     func testTheChaptersKeptInMemoryAreTheirOwn() throws {
         let chapters = (1...3).map { number in
             Chapter(book: "Gen", number: number,
-                    words: [["1", "א", "a", "chapter \(number)", "", ""]])
+                    words: [["1", "א", "a", "chapter \(number)", "", "", ""]])
         }
         let store = try XCTUnwrap(PSInterlinearStore(path: makeFile(chapters: chapters)))
         for number in [1, 2, 1, 3, 2, 1, 1, 3] {
@@ -151,7 +154,7 @@ final class PSInterlinearStoreTests: XCTestCase {
         XCTAssertNil(PSInterlinearStore(
             path: NSTemporaryDirectory() + "not-here-\(UUID().uuidString).sqlite"
         ))
-        XCTAssertNil(PSInterlinearStore(path: try makeFile(chapters: [], schemaVersion: "2")))
+        XCTAssertNil(PSInterlinearStore(path: try makeFile(chapters: [], schemaVersion: "1")))
         XCTAssertNil(PSInterlinearStore(path: try makeFile(chapters: [], schemaVersion: nil)))
         XCTAssertNil(PSInterlinearStore(path: try makeFile(chapters: [], module: nil)))
 
@@ -167,14 +170,14 @@ final class PSInterlinearStoreTests: XCTestCase {
     func testAMalformedChapterIsNilAndTheOthersAreNot() throws {
         let store = try XCTUnwrap(PSInterlinearStore(path: makeFile(chapters: [
             Self.genesis,
-            Chapter(book: "Gen", number: 2, words: [["1", "א", "a", "gloss", ""]]),
-            Chapter(book: "Gen", number: 3, words: [["one", "א", "a", "gloss", "", ""]]),
-            Chapter(book: "Gen", number: 4, words: [["1", "", "a", "gloss", "", ""]]),
-            Chapter(book: "Gen", number: 5, words: [["1", "א", "a", "gloss", "", ""]], rawSize: 3),
-            Chapter(book: "Gen", number: 6, words: [["1", "א", "a", "gloss", "", ""]], rawSize: 99),
+            Chapter(book: "Gen", number: 2, words: [["1", "א", "a", "gloss", "", ""]]),
+            Chapter(book: "Gen", number: 3, words: [["one", "א", "a", "gloss", "", "", ""]]),
+            Chapter(book: "Gen", number: 4, words: [["1", "", "a", "gloss", "", "", ""]]),
+            Chapter(book: "Gen", number: 5, words: [["1", "א", "a", "gloss", "", "", ""]], rawSize: 3),
+            Chapter(book: "Gen", number: 6, words: [["1", "א", "a", "gloss", "", "", ""]], rawSize: 99),
             // Neither is a size to allocate: both would trap.
-            Chapter(book: "Gen", number: 7, words: [["1", "א", "a", "gloss", "", ""]], rawSize: -1),
-            Chapter(book: "Gen", number: 8, words: [["1", "א", "a", "gloss", "", ""]], rawSize: .max),
+            Chapter(book: "Gen", number: 7, words: [["1", "א", "a", "gloss", "", "", ""]], rawSize: -1),
+            Chapter(book: "Gen", number: 8, words: [["1", "א", "a", "gloss", "", "", ""]], rawSize: .max),
         ]), reportFailures: false))
         for number in 2...9 {
             XCTAssertNil(store.chapter(bookOsis: "Gen", chapter: number), "Genesis \(number)")
@@ -186,7 +189,7 @@ final class PSInterlinearStoreTests: XCTestCase {
     /// nothing else.
     func testAnUnknownParsingCodeLeavesTheWord() throws {
         let store = try XCTUnwrap(PSInterlinearStore(path: makeFile(chapters: [
-            Chapter(book: "Gen", number: 1, words: [["1", "א", "a", "gloss", "H01", "HXx"]]),
+            Chapter(book: "Gen", number: 1, words: [["1", "א", "a", "gloss", "H01", "HXx", ""]]),
         ]), reportFailures: false))
         let word = try XCTUnwrap(store.chapter(bookOsis: "Gen", chapter: 1)?.words[1]?.first)
         XCTAssertNil(word.parsing)
@@ -212,6 +215,10 @@ final class PSInterlinearStoreTests: XCTestCase {
                 XCTAssertEqual(chapter.script, book.testament == 1 ? .hebrew : .greek, name)
                 XCTAssertEqual(chapter.words.keys.filter { $0 > 0 }.sorted(),
                                Array(1...verses), name)
+                if book.testament == 1 {
+                    XCTAssertFalse(chapter.words.values.joined().contains(where: \.isWordOfChrist),
+                                   name)
+                }
                 if chapter.words[0] != nil {
                     XCTAssertEqual(book.osisName, "Ps", name)
                     titles += 1
@@ -220,6 +227,79 @@ final class PSInterlinearStoreTests: XCTestCase {
         }
         // The Psalms with a title of their own.
         XCTAssertEqual(titles, 116)
+    }
+
+    /// The words marked as Christ's stand in the verses the KJV line has in red
+    /// and in no others: every word of a verse that is red from end to end, and
+    /// some but not all of one that has a narrator in it too.
+    ///
+    /// Which words of a mixed verse was settled when the file was built, and the
+    /// digest of every one's place pins it. The 627 mixed verses were labelled by
+    /// reading them as well, and none differed: a new digest needs that done again.
+    func testTheBundledFileMarksChristsWordsWhereTheKJVLineIsRed() throws {
+        let store = try XCTUnwrap(PSInterlinearStore.shared, "PSInterlinear.sqlite is not usable.")
+        let books = try XCTUnwrap(PSBookOSISResolver.shared).books.filter { $0.testament == 2 }
+        var marked: [String] = [], wholeVerses = 0, mixedVerses = 0
+        for book in books {
+            for number in 1...book.verseMax.count {
+                let ref = "\(book.longName) \(number)"
+                let words = try XCTUnwrap(store.chapter(module: BundledModules.bible, ref: ref), ref).words
+                let document = try XCTUnwrap(PSContentReader.shared.chapterDocument(
+                    module: BundledModules.bible, ref: ref, kind: .bible,
+                    options: .init(strongs: false, morphs: false, footnotes: false,
+                                   redLetter: true, headings: false)
+                ), ref)
+                for verse in document.verses where verse.number > 0 {
+                    let letters = verse.runs.filter { $0.text.contains(where: \.isLetter) }
+                    let red = letters.filter { $0.style.contains(.wordOfChrist) }.count
+                    let own = try XCTUnwrap(words[verse.number], "\(ref):\(verse.number)")
+                    let christs = own.filter(\.isWordOfChrist).count
+                    for (index, word) in own.enumerated() where word.isWordOfChrist {
+                        marked.append("\(book.osisName) \(number):\(verse.number) \(index)")
+                    }
+                    if red == 0 {
+                        XCTAssertEqual(christs, 0, "\(ref):\(verse.number)")
+                    } else if red == letters.count {
+                        XCTAssertEqual(christs, own.count, "\(ref):\(verse.number)")
+                        wholeVerses += 1
+                    } else {
+                        XCTAssertTrue((1..<own.count).contains(christs), "\(ref):\(verse.number)")
+                        mixedVerses += 1
+                    }
+                }
+            }
+        }
+        XCTAssertEqual([wholeVerses, mixedVerses, marked.count], [1401, 627, 32_836])
+        let digest = SHA256.hash(data: Data(marked.joined(separator: "\n").utf8))
+        XCTAssertEqual(digest.map { String(format: "%02x", $0) }.joined(),
+                       "cc9908a2b44ef0a9a64bb2ea55b96cadc3a0e5fc8359a9a6f7003d7708ee8287")
+    }
+
+    /// Where the change of colour falls, in the verses that make it hard.
+    func testChristsWordsBeginAndEndWhereTheKJVsDo() throws {
+        let store = try XCTUnwrap(PSInterlinearStore.shared, "PSInterlinear.sqlite is not usable.")
+        func christs(_ ref: String, _ verse: Int) throws -> String {
+            try XCTUnwrap(store.chapter(module: BundledModules.bible, ref: ref)?.words[verse])
+                .map { $0.isWordOfChrist ? $0.original : "|" }
+                .joined(separator: " ")
+                .replacingOccurrences(of: "\\|( \\|)*", with: "|", options: .regularExpression)
+        }
+        // A narrator, then Christ.
+        XCTAssertEqual(try christs("John 3", 3),
+                       "| ἀμὴν ἀμὴν λέγω σοι· ἐὰν μή τις γεννηθῇ ἄνωθεν, οὐ δύναται"
+                           + " ἰδεῖν τὴν βασιλείαν τοῦ θεοῦ.")
+        // One word, in the middle.
+        XCTAssertEqual(try christs("Matthew 14", 29), "| ἐλθέ. |")
+        // Twice, with the narrator between.
+        XCTAssertEqual(try christs("Luke 8", 45),
+                       "| τίς ὁ ἁψάμενός μου; | τίς ὁ ἁψάμενός μου.")
+        // "He said that": the narrator's, but Christ's where the KJV has "That".
+        XCTAssertEqual(try christs("Mark 14", 72),
+                       "| πρὶν ἀλέκτορα φωνῆσαι δίς, ἀπαρνήσῃ με τρίς. |")
+        XCTAssertTrue(try christs("Luke 6", 5).hasPrefix("| ὅτι· κύριός"))
+        // The KJV's "saith he" has no Greek: one run, where the English is two.
+        XCTAssertEqual(try christs("Acts 1", 4),
+                       "| περιμένειν τὴν ἐπαγγελίαν τοῦ πατρὸς ἣν ἠκούσατέ μου·")
     }
 
     /// The words are the ones a tap looks up: every number is a lexicon key.

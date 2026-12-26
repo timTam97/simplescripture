@@ -11,7 +11,7 @@ download addresses). Python 3.9 or later, standard library only. The output is
 the same, byte for byte, every time (with the same SQLite and zlib).
 
 The order of this file: inputs, the KJV, the Old Testament, the New Testament,
-parsing codes, output. README.md says what is changed from the source and why;
+parsing codes, the words of Christ, output. README.md says what is changed from the source and why;
 ot_corrections.tsv and nt_corrections.tsv, beside this file, list the corrections to
 the Hebrew and the Greek.
 """
@@ -19,6 +19,8 @@ the Hebrew and the Greek.
 import argparse
 import collections
 import hashlib
+import html
+import itertools
 import os
 import re
 import sqlite3
@@ -26,7 +28,7 @@ import sys
 import unicodedata
 import zlib
 
-SCHEMA_VERSION = '1'
+SCHEMA_VERSION = '2'
 CONTENT_SCHEMA_VERSION = '2'    # of PSContent.sqlite
 REVISION = '5de0a47f35f0fc13dfe1430d104e5db8a4285f9c'
 OT_CORRECTIONS, NT_CORRECTIONS = 'ot_corrections.tsv', 'nt_corrections.tsv'
@@ -57,8 +59,10 @@ NT_BOOKS = ('Mat Mrk Luk Jhn Act Rom 1Co 2Co Gal Eph Php Col 1Th 2Th 1Ti 2Ti Tit
 
 RECORD, FIELD = '\x1e', '\x1f'
 
-# One word of the output. `strongs` is a list of links in the app's own form.
-Word = collections.namedtuple('Word', 'verse original translit gloss strongs parsing')
+# One word of the output. `strongs` is a list of links in the app's own form, and `christs`
+# whether the KJV has the word in red.
+Word = collections.namedtuple('Word', 'verse original translit gloss strongs parsing christs',
+                              defaults=(False,))
 
 
 class BuildError(Exception):
@@ -187,9 +191,16 @@ class KJV:
             for form, number in self.greek(key):
                 self.numbers_of_form[form][number] += 1
         self.robinson = {k for k, in db.execute("select key from dict_keys where module='Robinson'")}
+        self.red = {}                               # (book, chapter, verse) -> its Pieces, where any is red
+        for book, chapter, blob in db.execute(
+                "select book_osis, chapter, blob from chapters where module='KJV'"):
+            for verse, record in enumerate(zlib.decompress(blob).decode('utf-8').split('\0')):
+                if RED in record:
+                    self.red[book, chapter, verse] = pieces(record)
         db.close()
         for name, found in (('verses', self.tags), ('Greek lexicon', self.lexicon['G']),
-                            ('Hebrew lexicon', self.lexicon['H']), ('Robinson codes', self.robinson)):
+                            ('Hebrew lexicon', self.lexicon['H']), ('Robinson codes', self.robinson),
+                            ('words of Christ', self.red)):
             if not found:
                 raise BuildError('%s has no %s' % (path, name))
 
@@ -205,6 +216,38 @@ class KJV:
         for numbers, forms in re.findall(r'((?:G\d+ ?)+)([^G]+)', self.tags.get(key, '')):
             found += zip(map(plain_greek, forms.split()), strongs_numbers(numbers))
         return found
+
+
+# A verse of the KJV as PSContent.sqlite stores it: English with tokens in it. Those for a
+# Strong's number and for the words of Christ are read here, and the others left out.
+STRONGS, RED, BLACK = '\x01', '\x11', '\x12'
+TOKEN = re.compile('\x01(.*?)\x02|([\x11\x12])|\x03.*?\x04|\x05.*?\x06|\x07.*?\x08|\x0b.*?\x0c|\x0e.*?\x0f|<.*?>')
+
+# A stretch of a KJV verse's English, the Greek numbers that stand after it, and whether it is red.
+Piece = collections.namedtuple('Piece', 'english numbers red')
+
+
+def pieces(record):
+    """A verse of the KJV as [Piece], cut after each run of Strong's numbers and where the
+    colour changes."""
+    found, red, start = [], False, 0
+
+    def add(english):
+        if english or not found or found[-1].red != red:
+            found.append(Piece(english, [], red))
+
+    for token in TOKEN.finditer(record):
+        if token.start() > start:
+            add(html.unescape(record[start:token.start()]))
+        start = token.end()
+        if token[1]:
+            add('')
+            found[-1].numbers.extend(strongs_numbers(token[1]))
+        elif token[2]:
+            red = token[2] == RED
+    if record[start:]:
+        add(html.unescape(record[start:]))
+    return found
 
 
 def link(letter, number):
@@ -1187,6 +1230,9 @@ def new_testament(texts, kjv):
             chapters.setdefault(key[:2], []).append(Word(
                 key[2], word.greek, greek_translit(word.greek), word.gloss,
                 greek_links(before, word, following, tagged, kjv), code))
+        if key in kjv.red:
+            chapter = chapters[key[:2]]
+            chapter[-len(words):] = words_of_christ(kjv.red[key], chapter[-len(words):])
     if used != set(spelling):
         raise BuildError('slips that are not in the text: %s' % sorted(set(spelling) - used))
     return chapters, parsings
@@ -1434,6 +1480,88 @@ def expansion_table(texts, name):
     return table
 
 
+# ---------------------------------------------------------------- the words of Christ
+
+ARTICLE, THAT = 3588, 3754
+# δέ, γάρ, οὖν, μέν and τε are never the first word of what is said.
+NEVER_FIRST = {1161, 1063, 3767, 3303, 5037}
+
+
+def words_of_christ(verse, words):
+    """A verse's Words, with those marked that are Christ's in the KJV's red letters. `verse`
+    is its [Piece].
+
+    A verse is mostly one of three things: all red, a narrator and then Christ, or that and
+    the narrator again. The Greek is cut into the same runs, where the cuts leave the fewest
+    words in a run of the other colour than the KJV's word of the same number."""
+    runs = []                                               # the colours of the KJV's runs
+    for red, run in itertools.groupby(
+            (piece for piece in verse if re.search(r'\w', piece.english)), key=lambda piece: piece.red):
+        # English with no Greek behind it (`saith he`, Acts 1:4) is a run of nothing here.
+        if any(piece.numbers for piece in run) and runs[-1:] != [red]:
+            runs.append(red)
+    numbers = [strongs_numbers(' '.join(word.strongs)) for word in words]
+    against = colour_evidence(verse, numbers)
+
+    def cut(at):
+        """What it costs to change colour before this word."""
+        return (0.6 * (words[at - 1].original[-1] not in '.,;·')
+                + 1.2 * (ARTICLE in numbers[at - 1]) + 1.2 * bool(NEVER_FIRST & set(numbers[at])))
+
+    # best[r]: the cheapest way to colour the words so far, the last of them in run r.
+    best = {0: (0, [])}
+    for at in range(len(words)):
+        following = {}
+        for run, (cost, colours) in best.items():
+            for next_run in (run, run + 1) if at else (0,):
+                if next_run < len(runs):
+                    red = runs[next_run]
+                    total = cost + against[at][red] + (cut(at) if next_run != run else 0)
+                    if next_run not in following or total < following[next_run][0]:
+                        following[next_run] = total, colours + [red]
+        best = following
+    if len(runs) - 1 not in best:
+        raise BuildError('fewer words than changes of colour: %s' % ' '.join(word.original for word in words))
+    colours = best[len(runs) - 1][1]
+
+    # "He said that": the narrator's, unless the KJV has it as Christ's first word (Luke 6:5).
+    # It can stand first, where the KJV's `Saying` is in the Greek of the verse before (Mark 10:33).
+    if (any(not piece.red and re.search(r'\w', piece.english) for piece in verse)
+            and not any(piece.red and THAT in piece.numbers and piece.english.strip().lower() == 'that'
+                        for piece in verse)):
+        for at, word in enumerate(words):
+            if (colours[at] and not (at and colours[at - 1]) and THAT in numbers[at]
+                    and word.gloss.rstrip(':') == 'that'):
+                colours[at] = False
+    return [word._replace(christs=red) for word, red in zip(words, colours)]
+
+
+def colour_evidence(verse, numbers):
+    """For each word, {colour: how much the KJV's words of its number are against it}."""
+    red_of = collections.defaultdict(list)                  # number -> the colour of each of its tags
+    for piece in verse:
+        for number in piece.numbers:
+            red_of[number].append(piece.red)
+    places = collections.defaultdict(list)
+    for at, own in enumerate(numbers):
+        for number in own:
+            places[number].append(at)
+    against = [{True: 0, False: 0} for _ in numbers]
+    for number, found in places.items():
+        colours = red_of.get(number, [])
+        if not colours:
+            continue
+        if len(set(colours)) == 1:
+            # With more words than tags, which of them the tags are for is not known.
+            weight = 1 if len(found) <= len(colours) else 0.5
+            for at in found:
+                against[at][not colours[0]] += weight
+        elif len(found) == len(colours):
+            for at, red in zip(found, colours):
+                against[at][not red] += 0.8                 # in the same order, most often
+    return against
+
+
 # ---------------------------------------------------------------- output
 
 
@@ -1485,7 +1613,8 @@ def write(path, chapters, parsings, kjv):
     db.executemany('INSERT INTO content_meta VALUES(?, ?)', sorted((k, str(v)) for k, v in meta.items()))
     for (book, chapter), words in sorted(chapters.items()):
         raw = RECORD.join(FIELD.join(
-            (str(w.verse), w.original, w.translit, w.gloss, ' '.join(w.strongs), w.parsing)) for w in words)
+            (str(w.verse), w.original, w.translit, w.gloss, ' '.join(w.strongs), w.parsing,
+             '1' if w.christs else '')) for w in words)
         raw = raw.encode('utf-8')
         db.execute('INSERT INTO chapters VALUES(?, ?, ?, ?)', (book, chapter, len(raw), zlib.compress(raw, 9)))
     db.executemany('INSERT INTO parsings VALUES(?, ?, ?)', sorted((c,) + p for c, p in parsings.items()))

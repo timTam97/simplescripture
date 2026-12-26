@@ -48,8 +48,10 @@ from left to right. Under each word are its pronunciation in English letters
 and a short translation.
 
 - A word in square brackets, such as `[was]`, is not in the original but is
-  implied by it. A translation in grey is of a word that is in the original but
+  implied by it. A fainter translation is of a word that is in the original but
   is not usually translated.
+- Turn on **Red Letter** to show the short translations of Christ's words in red,
+  as it does the verse's own text. The Greek stays as it is.
 - Tap a word to see its grammar in plain English and its dictionary entry, if it
   has one. **Find all occurrences** appears where the KJV's own tags include that
   word in the verse. It lists the verses the KJV tags, and the KJV leaves many
