@@ -255,17 +255,16 @@ final class ReaderPaneModel {
     }
 
     /// `document` with its Strong's annotations: `searchHighlightStrongs`'
-    /// words marked, and in Underlined Words mode (`StrongsDisplay.words`)
-    /// every tagged word linked to its numbers. Both come off when they no
-    /// longer apply.
+    /// words marked, and in Underlined Words or Invisible mode
+    /// (`StrongsDisplay.linksWords`) every tagged word linked to its numbers.
+    /// Both come off when they no longer apply.
     ///
     /// The store is read only to annotate: a chapter drawn with neither costs
     /// nothing here, and one with nothing on it is returned as it is. With
     /// both, the word maps and the tagged copy are read once.
     private func annotatingStrongs(_ document: ChapterDocument) -> ChapterDocument {
-        let linkingWords = moduleName.map {
-            StrongsDisplay.current(forModule: $0) == .words
-        } ?? false
+        let display = moduleName.map { StrongsDisplay.current(forModule: $0) }
+        let linkingWords = display?.linksWords ?? false
         guard !searchHighlightStrongs.isEmpty || linkingWords else {
             let isAnnotated = document.verses.contains {
                 !$0.strongsMarks.isEmpty || !$0.strongsWords.isEmpty
@@ -307,6 +306,7 @@ final class ReaderPaneModel {
         return ChapterTextRenderer.annotatingStrongs(
             highlighting: Set(searchHighlightStrongs),
             linkingWords: linkingWords,
+            underliningWords: display != .invisible,
             wordMaps: wordMaps,
             taggedIn: tagged,
             in: document
@@ -1177,6 +1177,73 @@ final class ReaderPaneModel {
         route(link)
     }
 
+    /// Native and expanded word targets share the same flash and lookup.
+    @discardableResult
+    func openChapterLink(_ url: URL) -> Bool {
+        guard let link = InlineLink(url: url) else { return false }
+        if let word = InlineLink.strongsWordID(of: url) {
+            flashStrongsWord(word)
+        }
+        handle(link: link)
+        return true
+    }
+
+    /// Counts taps on unlinked words in Underlined Words and Invisible modes.
+    /// Each increment triggers `MissedWordTapFeedback`.
+    private(set) var missedWordTaps = 0
+    @ObservationIgnored private var lastLinkTap: ContinuousClock.Instant?
+
+    /// How close to a tap a link must have opened for the tap to be the
+    /// link's. A link's action and the tap's end arrive in the same touch, in
+    /// either order (`textTapped`).
+    static let linkTapWindow: Duration = .milliseconds(250)
+
+    /// A link in this pane's text was tapped (`routesChapterLinks`).
+    func linkTapped() {
+        lastLinkTap = .now
+    }
+
+    /// Wait one turn for SwiftUI's native link action before using the
+    /// rendered word's expanded hit area.
+    func textTapped(_ target: WordTapTarget?) {
+        guard let target else { return }
+        let tapped = ContinuousClock.now
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let link = self.lastLinkTap,
+               link > tapped - Self.linkTapWindow { return }
+            switch target {
+            case .word(let url): self.openChapterLink(url)
+            case .text: self.missedWordTaps += 1
+            }
+        }
+    }
+
+    /// The Strong's word (`StrongsWordLink.id`) being flashed after a tap, nil
+    /// when none is. The rows read it, so setting it redraws them with the word
+    /// highlighted.
+    var flashedStrongsWord: Int?
+    /// The wait that ends the flash; internal so a test can await it.
+    @ObservationIgnored private(set) var strongsFlashTimer: Task<Void, Never>?
+
+    /// How long a tapped word stays highlighted. It goes in one frame, with
+    /// no fade, about 50 ms after this (the main actor is busy presenting the
+    /// popup): on screen for 497 ms (measured 2026-12-01, iOS 27.2).
+    static let strongsFlashDuration: Duration = .milliseconds(450)
+
+    /// Highlights the word a tap landed on for a moment, so the reader can see
+    /// which one it was. A second tap before the first has ended moves it, and
+    /// the first one's timer is cancelled, so it cannot end the second early.
+    func flashStrongsWord(_ id: Int) {
+        strongsFlashTimer?.cancel()
+        flashedStrongsWord = id
+        strongsFlashTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.strongsFlashDuration)
+            guard !Task.isCancelled, let self else { return }
+            self.flashedStrongsWord = nil
+        }
+    }
+
     /// Writes the verse and scroll offset this pane is showing, and retitles the
     /// chrome. The persisted offset is `"%d"` of a `CGFloat` — a truncated integer
     /// in a string.
@@ -1704,7 +1771,7 @@ final class ReadingWorkspaceModel {
         pane.rebuildDisplayToggles()
     }
 
-    /// Writes a Strong's choice (`StrongsDisplay`, two per-module keys) and
+    /// Writes a Strong's choice (`StrongsDisplay`, three per-module keys) and
     /// re-renders, as `applyDisplayToggle` does for a flip.
     private func applyStrongsDisplay(
         _ display: StrongsDisplay,

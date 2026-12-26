@@ -149,8 +149,10 @@ enum ChapterTextRenderer {
     /// top**, so yellow paints over the bookmark colour on the matching words only.
     /// Painting the bookmark colour over the finished string would repaint the whole
     /// verse and erase every match. It lives here rather than in the two row views
-    /// so there is one copy and one order.
-    static func text(for verse: ChapterVerse, style: Style) -> AttributedString {
+    /// so there is one copy and one order. The word a tap has just landed on
+    /// (`flash`, `ReaderPaneModel.flashedStrongsWord`) goes over all of them.
+    static func text(for verse: ChapterVerse, style: Style,
+                     flashing flash: Int? = nil) -> AttributedString {
         var out = attributed(runs: verse.runs, style: style)
         // Underlined Words' links go on first: the bookmark colour and the
         // jackets paint over them as over any text.
@@ -179,6 +181,7 @@ enum ChapterTextRenderer {
         // A Strong's result's words: the same jacket, over the bookmark colour
         // for the same reason.
         jacket(verse.strongsMarks, in: &out)
+        flashStrongsWord(flash, among: verse.strongsWords, in: &out)
         return out
     }
 
@@ -202,7 +205,8 @@ enum ChapterTextRenderer {
     /// Here rather than in `ParagraphRow` so the join can be read without a view
     /// host. Pinned by `testFlowedVersesAreSpacedAndNumbersStayWithTheirVerse`.
     static func flowedPieces(
-        for paragraph: ChapterParagraph, style: Style, tappable: Bool
+        for paragraph: ChapterParagraph, style: Style, tappable: Bool,
+        flashing flash: Int? = nil
     ) -> [(verse: Int, text: AttributedString)] {
         var pieces: [(verse: Int, text: AttributedString)] = []
         for verse in paragraph.verses {
@@ -212,7 +216,7 @@ enum ChapterTextRenderer {
             }
             // The bookmark highlight is applied UNDER the search jacket — see
             // `text(for:style:)`.
-            piece += text(for: verse, style: style)
+            piece += text(for: verse, style: style, flashing: flash)
             pieces.append((verse: verse.number, text: piece))
         }
         var gap = AttributedString(" ")
@@ -399,7 +403,8 @@ enum ChapterTextRenderer {
     ///    `ChapterHeading.strongsMarks`) — every word in the chapter its verse's
     ///    word map tags with one of `numbers`, each at its own place;
     ///  * with `linkingWords`, every word the word map tags, linked to its
-    ///    numbers (`strongsWords`): Underlined Words mode.
+    ///    numbers (`strongsWords`): Underlined Words mode, or Invisible's
+    ///    (`underliningWords` false) with no underline drawn.
     ///
     /// With no `numbers` and no `linkingWords`, the annotations come off.
     ///
@@ -419,6 +424,7 @@ enum ChapterTextRenderer {
     /// 0 is the intro, which has no word map.
     static func annotatingStrongs(highlighting numbers: Set<String>,
                                   linkingWords: Bool,
+                                  underliningWords: Bool = true,
                                   wordMaps: [Int: String],
                                   taggedIn tagged: ChapterDocument,
                                   in document: ChapterDocument) -> ChapterDocument {
@@ -432,6 +438,7 @@ enum ChapterTextRenderer {
         }
 
         var annotated = document
+        var nextWordID = 0
         for index in annotated.verses.indices {
             var verse = annotated.verses[index]
             verse.strongsMarks = []
@@ -478,8 +485,12 @@ enum ChapterTextRenderer {
                                         pieces.append(range)
                                     }
                                 }
+                                let id = nextWordID
+                                nextWordID += 1
                                 links += pieces.map {
-                                    StrongsWordLink(range: $0, numbers: word.numbers)
+                                    StrongsWordLink(range: $0, numbers: word.numbers,
+                                                    isUnderlined: underliningWords,
+                                                    id: id)
                                 }
                             }
                         }
@@ -501,8 +512,10 @@ enum ChapterTextRenderer {
         return annotated
     }
 
-    /// Link and underline each of `words` (`ChapterVerse.strongsWords`) in
-    /// `text`, which is `attributed(runs:)` of the runs they were found in.
+    /// Link each of `words` (`ChapterVerse.strongsWords`) in `text`, which is
+    /// `attributed(runs:)` of the runs they were found in, and underline those
+    /// that are drawn underlined (`StrongsWordLink.isUnderlined`: Underlined
+    /// Words' are, Invisible's are not).
     ///
     /// **Applied straight after `attributed(runs:)`, before the bookmark colour
     /// and the search jacket**, which paint over it as they paint over any text.
@@ -522,7 +535,8 @@ enum ChapterTextRenderer {
             return
         }
         for word in words where !word.range.isEmpty {
-            guard let url = InlineLink.strongsWord(numbers: word.numbers).url else {
+            guard let url = InlineLink.strongsWordURL(numbers: word.numbers,
+                                                      id: word.id) else {
                 continue
             }
             // Indices made at the point of use, one word at a time: each
@@ -536,9 +550,94 @@ enum ChapterTextRenderer {
                 text[range].foregroundColor = .primary
             }
             text[start..<end].link = url
-            text[start..<end].underlineStyle = Text.LineStyle(
-                pattern: .solid, color: .secondary
-            )
+            if word.isUnderlined {
+                text[start..<end].underlineStyle = Text.LineStyle(
+                    pattern: .solid, color: .secondary
+                )
+            }
+        }
+    }
+
+    /// Records word links and the spaces beside them for hit testing.
+    /// Keeping each native link intact preserves its label and underline.
+    static func wordTapText(_ text: AttributedString, linksWords: Bool) -> Text {
+        guard linksWords else { return Text(text) }
+        let characters = text.characters
+        func wordURL(at indices: some Sequence<AttributedString.Index>) -> URL? {
+            for index in indices {
+                if let url = text.runs[index].link {
+                    return InlineLink.isStrongsWordURL(url) ? url : nil
+                }
+                // A comma or period may sit between the space and its word.
+                if !characters[index].isPunctuation { break }
+            }
+            return nil
+        }
+
+        var result = Text(verbatim: "")
+        var start = text.startIndex
+        func mark(_ range: Range<AttributedString.Index>, with hit: WordHitAttribute) {
+            let preceding = Text(AttributedString(text[start..<range.lowerBound]))
+            let marked = Text(AttributedString(text[range])).customAttribute(hit)
+            result = Text("\(result)\(preceding)\(marked)")
+            start = range.upperBound
+        }
+        for (link, range) in text.runs[\.link] {
+            if let link {
+                if InlineLink.isStrongsWordURL(link) { mark(range, with: .word(link)) }
+                continue
+            }
+            var cursor = range.lowerBound
+            while let space = characters[cursor..<range.upperBound].firstIndex(where: \.isWhitespace) {
+                let end = characters[space..<range.upperBound].firstIndex { !$0.isWhitespace }
+                    ?? range.upperBound
+                let before = wordURL(at: characters[..<space].indices.reversed())
+                let after = wordURL(at: characters[end...].indices)
+                mark(space..<end, with: .space(before: before, after: after))
+                cursor = end
+            }
+        }
+        return Text("\(result)\(Text(AttributedString(text[start...])))")
+    }
+
+    /// The background a tapped word is flashed with (`flashStrongsWord`).
+    ///
+    /// **System blue, not `Color.accentColor`.** The app sets no accent, so
+    /// the two draw alike, but the accent is the tint, and UIKit dims the tint
+    /// to grey under a presented sheet: the tap opens the study popup, and the
+    /// flash went from blue to a dark grey box within 150 ms of the sheet
+    /// starting up, for most of its 450 ms (MEASURED, iOS 27.2, dark mode,
+    /// frame by frame from a screen recording). `.blue` is not the tint.
+    static let strongsFlashColour = Color.blue.opacity(0.35)
+
+    /// The word a tap has just landed on (`ReaderPaneModel.flashStrongsWord`),
+    /// every piece of it, among `words` (the text's `strongsWords`).
+    ///
+    /// **Painted last, over the bookmark colour and the search jackets.** It
+    /// is there to say which word the tap hit, and under either it said
+    /// nothing: both paint a whole background, and a bookmarked verse is one
+    /// from its first character to its last. Both also draw the text black for
+    /// their light backgrounds; the flash replaces the background, so black
+    /// goes back to the body colour, or dark mode draws black on a dark tint.
+    /// Any other colour the text has (Christ's words, supplied words) stays.
+    static func flashStrongsWord(_ id: Int?, among words: [StrongsWordLink],
+                                 in text: inout AttributedString) {
+        guard let id else { return }
+        let count = text.unicodeScalars.count
+        for word in words where word.id == id && !word.range.isEmpty {
+            guard word.range.lowerBound >= 0, word.range.upperBound <= count else {
+                assertionFailure("a flashed Strong's word runs off the end of its text")
+                continue
+            }
+            let start = text.index(text.startIndex,
+                                   offsetByUnicodeScalars: word.range.lowerBound)
+            let end = text.index(start, offsetByUnicodeScalars: word.range.count)
+            text[start..<end].backgroundColor = strongsFlashColour
+            let black = text[start..<end].runs[\.foregroundColor]
+                .compactMap { colour, range in colour == .black ? range : nil }
+            for range in black {
+                text[range].foregroundColor = .primary
+            }
         }
     }
 
@@ -553,7 +652,8 @@ enum ChapterTextRenderer {
     ///
     /// All the heading text in the corpus already arrives bold from its title token;
     /// inserting it here is what stops a heading depending on that.
-    static func text(for heading: ChapterHeading, style: Style) -> AttributedString {
+    static func text(for heading: ChapterHeading, style: Style,
+                     flashing flash: Int? = nil) -> AttributedString {
         var out = attributed(runs: heading.runs.map { run in
             var run = run
             run.style.insert(.bold)
@@ -564,6 +664,7 @@ enum ChapterTextRenderer {
         // marks it too. A text search never matches it: the index has no
         // title text.
         jacket(heading.strongsMarks, in: &out)
+        flashStrongsWord(flash, among: heading.strongsWords, in: &out)
         return out
     }
 
@@ -784,6 +885,8 @@ struct ChapterTextView: View {
         // without a `pageTurn`, and is swapped in place.
         .animation(ChapterPageTransition.animation(reduceMotion: reduceMotion),
                    value: pane.pageTurn.count)
+        // In a view of its own, so a miss re-evaluates that and nothing else.
+        .background { MissedWordTapFeedback(pane: pane) }
         // The identifier the XCUITests match on.
         .accessibilityIdentifier("reading.chapter-content")
     }
@@ -795,7 +898,40 @@ struct ChapterTextView: View {
     }
 }
 
+/// A word with no Strong's entry gets the iOS error haptic in Underlined Words
+/// and Invisible modes. The pattern has two higher taps followed by two lower taps.
+private struct MissedWordTapFeedback: View {
+    let pane: ReaderPaneModel
+
+    var body: some View {
+        Color.clear
+            .sensoryFeedback(.error, trigger: pane.missedWordTaps)
+    }
+}
+
 private extension View {
+    /// Runs alongside native links and text selection. The gesture mask keeps
+    /// the text's view identity stable when Strong's word taps are disabled.
+    ///
+    /// A tap that iOS uses on the text's own selection opens nothing and is no
+    /// miss (`ReaderTextSelection`). The glyph store takes the tap in the text's
+    /// coordinates and the selection check takes it in the window's, so the
+    /// gesture reports both.
+    func handlesWordTaps(in pane: ReaderPaneModel, glyphs: TextGlyphStore,
+                         enabled: Bool) -> some View {
+        simultaneousGesture(
+            SpatialTapGesture()
+                .simultaneously(with: SpatialTapGesture(coordinateSpace: .global))
+                .onEnded { taps in
+                    guard let inText = taps.first?.location,
+                          let inWindow = taps.second?.location,
+                          !ReaderTextSelection.takesTap(at: inWindow) else { return }
+                    pane.textTapped(glyphs.target(at: inText))
+                },
+            including: enabled ? .all : .none
+        )
+    }
+
     /// Reports a single-row verse while it is the topmost visible one.
     ///
     /// Lives in the VIEW because only the view knows where a row sits. Without
@@ -853,14 +989,59 @@ private extension View {
     /// to the system; a `.handled` with no handler behind it swallows the tap.
     func routesChapterLinks(to pane: ReaderPaneModel) -> some View {
         environment(\.openURL, OpenURLAction { url in
-            guard let link = InlineLink(url: url) else {
+            // Any link, ours or not: the tap was not a miss (`textTapped`).
+            pane.linkTapped()
+            guard pane.openChapterLink(url) else {
                 // Not one of ours — let the system have it. MHCC's own
                 // `sword://` scripture links arrive here.
                 return .systemAction
             }
-            pane.handle(link: link)
             return .handled
         })
+    }
+}
+
+/// Whether a tap belongs to the text selection on screen.
+///
+/// A tap in the text that holds a selection is how a reader puts the selection
+/// away, or brings its menu back. Without this check the same tap also opened
+/// the dictionary entry of the word nearest to it.
+///
+/// SwiftUI does not report a selectable `Text`'s selection, but UIKit does: the
+/// view that draws it is the first responder and a `UITextInput`. MEASURED (iOS
+/// 27.3):
+///
+/// - **Ask as the tap ends, not a turn later.** The selection was still there at
+///   the tap's end every time, and iOS had cleared it by the next main-queue
+///   turn, which is where `ReaderPaneModel.textTapped` decides.
+/// - **Only a tap in the same `Text` counts.** iOS leaves a selection alone when
+///   the tap lands in another verse, so one left behind after Copy would
+///   otherwise turn these taps off for the rest of the chapter.
+/// - **Hit-test; do not compare frames.** The hidden pane keeps its selection.
+///   One in the commentary's 1,028 pt summary covered the whole Bible page.
+@MainActor
+enum ReaderTextSelection {
+    static func takesTap(at point: CGPoint) -> Bool {
+        guard let view = UIResponder.currentFirstResponder as? UIView,
+              let selection = (view as? any UITextInput)?.selectedTextRange,
+              !selection.isEmpty else { return false }
+        return view.window?.hitTest(point, with: nil) === view
+    }
+}
+
+private extension UIResponder {
+    private static weak var reportedFirstResponder: UIResponder?
+
+    /// An action sent to no target goes to the first responder.
+    static var currentFirstResponder: UIResponder? {
+        reportedFirstResponder = nil
+        UIApplication.shared.sendAction(#selector(reportAsFirstResponder),
+                                        to: nil, from: nil, for: nil)
+        return reportedFirstResponder
+    }
+
+    @objc func reportAsFirstResponder() {
+        Self.reportedFirstResponder = self
     }
 }
 
@@ -910,12 +1091,102 @@ final class VerseLayoutStore: @unchecked Sendable {
     }
 }
 
+private enum WordHitAttribute: TextAttribute {
+    case word(URL)
+    case space(before: URL?, after: URL?)
+}
+
+enum WordTapTarget: Equatable {
+    case text
+    case word(URL)
+}
+
+/// The part of each line occupied by text and the spaces between its words.
+final class TextGlyphStore: @unchecked Sendable {
+    private static let verticalAllowance: CGFloat = 6
+
+    fileprivate struct Span {
+        var minX: CGFloat
+        var maxX: CGFloat
+        let left: URL?
+        let right: URL?
+    }
+
+    fileprivate struct Line {
+        var bounds = CGRect.null
+        var spans: [Span] = []
+
+        mutating func record(_ run: Text.Layout.Run, in rect: CGRect) {
+            guard rect.width > 0 else { return }
+            let left: URL?
+            let right: URL?
+            switch run[WordHitAttribute.self] {
+            case .word(let url):
+                bounds = bounds.union(rect)
+                left = url
+                right = url
+            case .space(let before, let after):
+                let rtl = run.layoutDirection == .rightToLeft
+                left = rtl ? after : before
+                right = rtl ? before : after
+            case nil:
+                bounds = bounds.union(rect)
+                return
+            }
+            // A font or style change can split a word or a space into several runs.
+            if let last = spans.indices.last, spans[last].left == left, spans[last].right == right,
+               spans[last].maxX >= rect.minX, rect.maxX >= spans[last].minX {
+                spans[last].minX = min(spans[last].minX, rect.minX)
+                spans[last].maxX = max(spans[last].maxX, rect.maxX)
+            } else {
+                spans.append(Span(minX: rect.minX, maxX: rect.maxX, left: left, right: right))
+            }
+        }
+
+        func target(atX x: CGFloat, onLine: Bool) -> WordTapTarget? {
+            guard x >= bounds.minX, x < bounds.maxX else { return nil }
+            if let span = spans.first(where: { x >= $0.minX && x < $0.maxX }) {
+                let url = x < (span.minX + span.maxX) / 2 ? span.left : span.right
+                if let url { return .word(url) }
+            }
+            return onLine ? .text : nil
+        }
+    }
+
+    private let lock = NSLock()
+    private var lines: [Line] = []
+
+    fileprivate func replace(with lines: [Line]) {
+        lock.lock()
+        self.lines = lines
+        lock.unlock()
+    }
+
+    func target(at point: CGPoint) -> WordTapTarget? {
+        lock.lock()
+        defer { lock.unlock() }
+        var nearest: Line?
+        var nearestDistance = CGFloat.infinity
+        for line in lines where !line.bounds.isNull {
+            let distance = max(0, line.bounds.minY - point.y, point.y - line.bounds.maxY)
+            if distance == 0 { return line.target(atX: point.x, onLine: true) }
+            if distance <= Self.verticalAllowance, distance < nearestDistance {
+                nearest = line
+                nearestDistance = distance
+            }
+        }
+        return nearest?.target(atX: point.x, onLine: false)
+    }
+}
+
 /// Draws the text unchanged and records where each verse's runs were laid out, for
 /// `VerseLayoutStore.verse(at:)` to answer with an offset from the top of the text.
 ///
 /// Internal rather than private so the unit tests can render through it.
 struct VerseTrackingTextRenderer: TextRenderer {
     let layoutStore: VerseLayoutStore?
+    /// Hit regions for Strong's word taps.
+    var glyphStore: TextGlyphStore? = nil
 
     var animatableData: EmptyAnimatableData {
         get { EmptyAnimatableData() }
@@ -926,8 +1197,8 @@ struct VerseTrackingTextRenderer: TextRenderer {
     /// with nothing added to either. Both halves are measured (iOS 27.2), and they
     /// go together:
     ///
-    /// - **Typographic bounds are already relative to the text view**, a run's and a
-    ///   line's alike. With `line.origin` (the line's baseline) added on top, every
+    /// - **The y coordinates of typographic bounds are relative to the text view**,
+    ///   for runs and lines alike. With the line's baseline added on top, every
     ///   fragment sat at about twice its real y: the verse reported was the one half
     ///   as far into the paragraph, and none in its second half was ever reported.
     /// - **Every fragment on a line shares the line's extent**, so the store's
@@ -944,31 +1215,34 @@ struct VerseTrackingTextRenderer: TextRenderer {
     /// and `testFlowingVerseTrackerNeverStepsBackwards`.
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         var fragments: [VerseLayoutFragment] = []
+        var glyphLines: [TextGlyphStore.Line] = []
         var order = 0
+        // Draws can include a raster inset (4.67 pt horizontally and 6 pt
+        // vertically at 26 pt in flowing text). Taps are relative to the text
+        // view, so measure each hit span from the layout's top and leading edge.
+        let textOriginX = glyphStore == nil ? 0 : layout.lazy.map(\.origin.x).min() ?? 0
+        let textOriginY = layout.first?.typographicBounds.rect.minY ?? 0
 
         for line in layout {
             let lineBounds = line.typographicBounds.rect
+            var glyphLine = TextGlyphStore.Line()
             for run in line {
+                let runBounds = run.typographicBounds.rect
+                let rect = CGRect(x: runBounds.minX, y: lineBounds.minY,
+                                  width: runBounds.width, height: lineBounds.height)
+                if glyphStore != nil {
+                    glyphLine.record(run, in: rect.offsetBy(dx: -textOriginX, dy: -textOriginY))
+                }
                 if let verse = run[VerseTextAttribute.self]?.verse {
-                    let runBounds = run.typographicBounds.rect
-                    fragments.append(
-                        VerseLayoutFragment(
-                            verse: verse,
-                            rect: CGRect(
-                                x: runBounds.minX,
-                                y: lineBounds.minY,
-                                width: runBounds.width,
-                                height: lineBounds.height
-                            ),
-                            order: order
-                        )
-                    )
+                    fragments.append(VerseLayoutFragment(verse: verse, rect: rect, order: order))
                     order += 1
                 }
             }
+            if glyphStore != nil { glyphLines.append(glyphLine) }
             context.draw(line)
         }
         layoutStore?.replace(with: fragments)
+        glyphStore?.replace(with: glyphLines)
     }
 }
 
@@ -996,7 +1270,7 @@ private struct ParagraphRow: View {
                     text: flowed,
                     pane: pane,
                     style: style,
-                    linksWords: paragraph.verses.contains { !$0.strongsWords.isEmpty },
+                    linksWords: linksWords,
                     verseLayoutStore: verseLayoutStore
                 )
                     .tracksTopmostVerse(
@@ -1018,15 +1292,20 @@ private struct ParagraphRow: View {
     /// its verse, for `VerseTrackingTextRenderer` to find it by.
     private var flowed: Text {
         var out = Text("")
+        let linksWords = self.linksWords
         for piece in ChapterTextRenderer.flowedPieces(
-            for: paragraph, style: style, tappable: pane.mode == .bible
+            for: paragraph, style: style, tappable: pane.mode == .bible,
+            flashing: pane.flashedStrongsWord
         ) {
-            let verseText = Text(piece.text).customAttribute(
-                VerseTextAttribute(verse: piece.verse)
-            )
+            let verseText = ChapterTextRenderer.wordTapText(piece.text, linksWords: linksWords)
+                .customAttribute(VerseTextAttribute(verse: piece.verse))
             out = Text("\(out)\(verseText)")
         }
         return out
+    }
+
+    private var linksWords: Bool {
+        paragraph.verses.contains { !$0.strongsWords.isEmpty }
     }
 }
 
@@ -1046,8 +1325,9 @@ private struct VerseRow: View {
             // That row is its heading. An empty `Text` under it would still take a
             // line, and the padding below it.
             if !verse.isIntro || verse.hasVisibleText {
-                ChapterRunsText(text: Text(labelled), pane: pane, style: style,
-                                linksWords: !verse.strongsWords.isEmpty)
+                let linksWords = !verse.strongsWords.isEmpty
+                ChapterRunsText(text: ChapterTextRenderer.wordTapText(labelled, linksWords: linksWords),
+                                pane: pane, style: style, linksWords: linksWords)
                     .padding(.bottom, style.fontSize * 0.35)
             }
         }
@@ -1064,7 +1344,8 @@ private struct VerseRow: View {
             )
             out += AttributedString(" ")
         }
-        out += ChapterTextRenderer.text(for: verse, style: style)
+        out += ChapterTextRenderer.text(for: verse, style: style,
+                                        flashing: pane.flashedStrongsWord)
         return out
     }
 }
@@ -1078,15 +1359,22 @@ private struct HeadingRow: View {
     let pane: ReaderPaneModel
     let style: ChapterTextRenderer.Style
 
+    @State private var glyphs = TextGlyphStore()
+
     var body: some View {
-        Text(ChapterTextRenderer.text(for: heading, style: style))
+        let linksWords = !heading.strongsWords.isEmpty
+        let text = ChapterTextRenderer.text(for: heading, style: style, flashing: pane.flashedStrongsWord)
+        ChapterTextRenderer.wordTapText(text, linksWords: linksWords)
+            .textRenderer(VerseTrackingTextRenderer(layoutStore: nil, glyphStore: linksWords ? glyphs : nil))
+            // A Psalm's title is tagged like its verses.
+            .handlesWordTaps(in: pane, glyphs: glyphs, enabled: linksWords)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, style.fontSize * 0.7)
             .padding(.bottom, style.fontSize * 0.3)
             .accessibilityAddTraits(.isHeader)
             .routesChapterLinks(to: pane)
             // See `ChapterRunsText.linksWords`.
-            .id(!heading.strongsWords.isEmpty)
+            .id(linksWords)
     }
 }
 
@@ -1096,7 +1384,8 @@ private struct ChapterRunsText: View {
     let text: Text
     let pane: ReaderPaneModel
     let style: ChapterTextRenderer.Style
-    /// Whether the text links Underlined Words' words (`strongsWords`).
+    /// Whether the text links Underlined Words' or Invisible's words
+    /// (`strongsWords`).
     ///
     /// **The text's identity, because a `Text` does not rebuild its
     /// accessibility links when only its links change.** Turning Underlined
@@ -1107,16 +1396,24 @@ private struct ChapterRunsText: View {
     /// links came right once the rows scrolled off screen and back). Numbers
     /// to and from either changes the text itself and was right. Keyed here,
     /// not on the row, whose identity is the verse the scroll position names.
+    /// Underlined Words to Invisible keeps the key, and needs nothing more:
+    /// the links are the same URLs, and only the underline changes (measured
+    /// 2026-11-27, iOS 27.2: the same 73 links, identifiers, labels and frames
+    /// in the hierarchy, and a tap opened its entry).
     var linksWords = false
     var verseLayoutStore: VerseLayoutStore?
+
+    @State private var glyphs = TextGlyphStore()
 
     var body: some View {
         text
             .lineSpacing(style.fontSize * (style.lineSpacingMultiple - 1))
             .textRenderer(
-                VerseTrackingTextRenderer(layoutStore: verseLayoutStore)
+                VerseTrackingTextRenderer(layoutStore: verseLayoutStore,
+                                          glyphStore: linksWords ? glyphs : nil)
             )
             .textSelection(.enabled)
+            .handlesWordTaps(in: pane, glyphs: glyphs, enabled: linksWords)
             .frame(maxWidth: .infinity, alignment: .leading)
             .routesChapterLinks(to: pane)
             .id(linksWords)

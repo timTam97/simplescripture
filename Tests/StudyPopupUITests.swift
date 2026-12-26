@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// Strong's links in the chapter, and the lexicon entries they open.
 final class StudyPopupUITests: SimpleScriptureUITestCase {
@@ -51,6 +52,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
             "-strongsPreference_KJV", "YES",
             // Numbers, whatever a test before this one left the choice on.
             "-strongsUnderlinePreference_KJV", "NO",
+            "-strongsInvisiblePreference_KJV", "NO",
             "-headingsPreference_KJV", "YES",
             "-vplPreference_KJV", "YES",
         ]
@@ -153,8 +155,8 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
     /// numbers the chapter's markers carry for it: "In the beginning" is H07225.
     @MainActor
     func testUnderlinedWordOpensItsLexiconEntry() throws {
-        openGenesis1WithStrongsNumbers(underlined: true)
-        let word = app.links["pslink://strongsword/H07225"]
+        openGenesis1WithStrongsNumbers(shownAs: .underlinedWords)
+        let word = strongsWordLink("pslink://strongsword/H07225")
         XCTAssertTrue(
             word.waitForExistence(timeout: 10),
             "Genesis 1:1's \"In the beginning\" is not a link in Underlined Words"
@@ -182,8 +184,8 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
     /// markers stand, and the particle's comes first.
     @MainActor
     func testAWordWithSeveralNumbersOffersEach() throws {
-        openGenesis1WithStrongsNumbers(underlined: true)
-        let word = app.links["pslink://strongsword/H0853/H01254"]
+        openGenesis1WithStrongsNumbers(shownAs: .underlinedWords)
+        let word = strongsWordLink("pslink://strongsword/H0853/H01254")
         XCTAssertTrue(
             word.waitForExistence(timeout: 10),
             "Genesis 1:1's \"created\" is not one link to H0853 and H01254"
@@ -209,14 +211,202 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(popup.firstMatch.exists, "choosing a number closed the popup")
     }
 
+    /// In Invisible mode a tagged word is the same link to its entry as in
+    /// Underlined Words, drawn with no underline, and the numbers are not
+    /// drawn. A tap still opens its entry.
+    ///
+    /// The underline is an attribute, which no XCUITest can see; the unit test
+    /// `testInvisibleLinksTheSameWordsWithNoUnderlineAndATapFlashesItsOwn`
+    /// pins its absence.
+    @MainActor
+    func testInvisibleWordOpensItsLexiconEntry() throws {
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+        let word = strongsWordLink("pslink://strongsword/H07225")
+        XCTAssertTrue(
+            word.waitForExistence(timeout: 10),
+            "Genesis 1:1's \"In the beginning\" is not a link in Invisible"
+        )
+        XCTAssertEqual(word.label, "In the beginning")
+        XCTAssertFalse(app.links["pslink://strongs/Hebrew/07225"].exists,
+                       "Invisible drew the H07225 marker")
+        word.tap()
+
+        let popup = app.descendants(matching: .any)["study.popup"]
+        XCTAssertTrue(popup.firstMatch.waitForExistence(timeout: 10),
+                      "tapping a word in Invisible did not open the study popup")
+        XCTAssertTrue(
+            app.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", "H7225")
+            ).firstMatch.exists,
+            "the study popup did not open on H7225"
+        )
+    }
+
+    /// A tap on either side of the space in “In the beginning God” opens
+    /// the nearer word's entry. The link frames locate the space on screen.
+    @MainActor
+    func testSpaceBetweenStrongsWordsOpensTheNearerEntry() {
+        let readerArguments = app.launchArguments + [
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "26",
+        ]
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "YES"]
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+
+        func tapGap(at fraction: CGFloat, expecting reference: String) {
+            let beginning = strongsWordLink("pslink://strongsword/H07225")
+            let god = strongsWordLink("pslink://strongsword/H0430")
+            XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+            XCTAssertTrue(god.exists)
+            let left = beginning.frame
+            let right = god.frame
+            XCTAssertEqual(left.midY, right.midY, accuracy: 1, "The links must share a line.")
+            let gap = right.minX - left.maxX
+            XCTAssertGreaterThan(gap, 0, "The two links must have a visible space between them.")
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: gap * fraction, dy: 0))
+                .tap()
+
+            let popup = app.descendants(matching: .any)["study.popup"].firstMatch
+            XCTAssertTrue(popup.waitForExistence(timeout: 10), "Tapping the space opened no entry.")
+            XCTAssertTrue(popup.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", reference)
+            ).firstMatch.exists, "The tap at \(fraction) of the gap should open \(reference).")
+        }
+
+        tapGap(at: 0.25, expecting: "H7225")
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "NO"]
+        openGenesis1WithStrongsNumbers(shownAs: .underlinedWords)
+        tapGap(at: 0.75, expecting: "H430")
+    }
+
+    /// At 26 pt, Genesis 1:1 wraps with "and" below "In the beginning".
+    /// Tap at the same horizontal position in the blank area below the
+    /// letters of the upper word and above the letters of the lower word.
+    @MainActor
+    func testTapsBetweenWrappedLinesOpenTheNearerStrongsWord() throws {
+        let font = try XCTUnwrap(UIFont(name: "Georgia", size: 26))
+        let readerArguments = app.launchArguments + [
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "26",
+            "-morphPreference_KJV", "NO",
+            "-footnotesPreference_KJV", "NO",
+        ]
+        func tapBetweenLines(nearUpperWord: Bool) {
+            let beginning = strongsWordLink("pslink://strongsword/H07225")
+            let and = strongsWordLink("pslink://strongsword/H0853")
+            XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+            XCTAssertTrue(and.exists)
+            XCTAssertEqual(and.label, "and")
+            let upper = beginning.frame
+            let lower = and.frame
+            let left = max(upper.minX, lower.minX)
+            let right = min(upper.maxX, lower.maxX)
+            XCTAssertGreaterThan(right - left, 4, "The two words must overlap horizontally.")
+            // The upper accessibility frame includes the interline leading.
+            // The typographic gap ends at the lower frame's top edge.
+            let pitch = lower.minY - upper.minY
+            XCTAssertLessThan(pitch, 2 * font.lineHeight, "The words must be on adjacent lines.")
+            let leading = min(font.pointSize * 0.4, pitch - font.lineHeight)
+            XCTAssertGreaterThan(leading, 4, "Expected interline leading between \(upper) and \(lower).")
+            let y = lower.minY - leading * (nearUpperWord ? 0.75 : 0.25)
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: (left + right) / 2 - app.frame.minX, dy: y - app.frame.minY))
+                .tap()
+
+            let reference = nearUpperWord ? "H7225" : "H853"
+            let popup = app.descendants(matching: .any)["study.popup"].firstMatch
+            XCTAssertTrue(popup.waitForExistence(timeout: 10), "A tap between the lines opened no entry.")
+            XCTAssertTrue(popup.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", reference)
+            ).firstMatch.exists, "Expected the nearer word’s entry, \(reference).")
+        }
+
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "YES"]
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+        tapBetweenLines(nearUpperWord: true)
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "NO"]
+        openGenesis1WithStrongsNumbers(shownAs: .underlinedWords)
+        tapBetweenLines(nearUpperWord: false)
+    }
+
+    /// A tap that puts a text selection away opens no entry, though it lands in
+    /// a space that otherwise belongs to the nearer word. iOS clears a selection
+    /// only for a tap in the text that holds it. With a row per verse, a space in
+    /// another verse still opens its entry; in a flowing paragraph the verses
+    /// are one text.
+    @MainActor
+    func testATapThatPutsASelectionAwayOpensNoEntry() {
+        let readerArguments = app.launchArguments + [
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "26",
+        ]
+        let popup = app.descendants(matching: .any)["study.popup"].firstMatch
+        let copy = app.menuItems["Copy"]
+        let beginning = strongsWordLink("pslink://strongsword/H07225")
+        let created = strongsWordLink("pslink://strongsword/H0853/H01254")
+
+        func select(_ word: XCUIElement) {
+            XCTAssertTrue(word.waitForExistence(timeout: 10))
+            word.press(forDuration: 1)
+            XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        }
+        /// The space after "In the beginning", 2 pt from its last letter.
+        func tapSpaceInVerseOne() {
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: 2, dy: 0))
+                .tap()
+        }
+        func tapSpacePuttingSelectionAway() {
+            tapSpaceInVerseOne()
+            XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "The tap left the edit menu up.")
+            XCTAssertFalse(popup.waitForExistence(timeout: 3),
+                           "The tap that put the selection away opened an entry.")
+            tapSpaceInVerseOne()
+            XCTAssertTrue(popup.waitForExistence(timeout: 10),
+                          "The space opened no entry once the selection was gone.")
+        }
+
+        for versePerLine in ["YES", "NO"] {
+            app.launchArguments = readerArguments + ["-vplPreference_KJV", versePerLine]
+            openGenesis1WithStrongsNumbers(shownAs: .invisible)
+            select(created)
+            tapSpacePuttingSelectionAway()
+        }
+
+        // A selection in verse 2 leaves verse 1's spaces working.
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "YES"]
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+        select(strongsWordLink("pslink://strongsword/H07307"))
+        tapSpaceInVerseOne()
+        XCTAssertTrue(popup.waitForExistence(timeout: 10),
+                      "A selection in another verse stopped the space opening its entry.")
+    }
+
     // MARK: - Helpers
 
-    /// Relaunches at the top of Genesis 1 with the KJV's Strong's numbers showing.
+    /// What `openGenesis1WithStrongsNumbers` shows, each a full set of the
+    /// three keys `StrongsDisplay` reads.
+    enum StrongsShown {
+        case numbers, underlinedWords, invisible
+
+        var launchArguments: [String] {
+            [
+                "-strongsPreference_KJV", "YES",
+                "-strongsUnderlinePreference_KJV", self == .underlinedWords ? "YES" : "NO",
+                "-strongsInvisiblePreference_KJV", self == .invisible ? "YES" : "NO",
+            ]
+        }
+    }
+
+    /// Relaunches at the top of Genesis 1 with the KJV's Strong's numbers
+    /// shown as `shown`: the numbers, or the words they tag as links.
     ///
-    /// By launch argument, so the two lexicon tests need nothing from the
-    /// container or from the test before them. Strong's numbers are off until
-    /// someone turns them on, which is every fresh install and every simulator
-    /// clone `xcodebuild` makes, and there both used to skip and report green.
+    /// By launch argument, so the lexicon tests need nothing from the
+    /// container or from the test before them. The numbers are not shown until
+    /// someone chooses them (every fresh install and every simulator clone
+    /// `xcodebuild` makes has Invisible), and with them off the marker tests
+    /// used to skip and report green.
     /// An argument shadows its key for the run and writes nothing; a tap on the
     /// menu's toggle would leave the numbers on for every later test and run.
     ///
@@ -229,15 +419,14 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
     /// flowing with the numbers on, every element query took 2.2 s where it
     /// takes 0.35 s, and the four taps to Genesis 1 took 31 s.
     ///
-    /// `underlined` picks Underlined Words over the numbers, by argument too,
-    /// and either way: a run that left the choice on Underlined Words must not
-    /// take the markers away from the tests that tap them.
+    /// `shown` picks Underlined Words or Invisible over the numbers, by
+    /// argument too, and all three keys every time: a run that left the
+    /// choice on either must not take the markers away from the tests that
+    /// tap them.
     @MainActor
-    private func openGenesis1WithStrongsNumbers(underlined: Bool = false) {
+    private func openGenesis1WithStrongsNumbers(shownAs shown: StrongsShown = .numbers) {
         app.terminate()
-        app.launchArguments += [
-            "-strongsPreference_KJV", "YES",
-            "-strongsUnderlinePreference_KJV", underlined ? "YES" : "NO",
+        app.launchArguments += shown.launchArguments + [
             "-lastRef", "Genesis 1",
             "-bibleScrollPosition", "0",
             "-bibleVersePosition", "1",

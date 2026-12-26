@@ -32,8 +32,8 @@ Use this checklist to assess the existing recording:
 1. Begin on the Home Screen and launch SimpleScripture.
 2. Open a passage through the reference picker and navigate a chapter.
 3. Switch between Bible and Commentary.
-4. Enable Strong's Numbers and open a definition; optionally show Greek
-   morphology.
+4. Tap a tagged KJV word to open a definition. To demonstrate numeric links,
+   choose Numbers in the Strong's Numbers menu. Optionally show Greek morphology.
 5. Search the Bible and open a result. On a fresh installation, demonstrate
    Build Index if it is offered.
 6. Save a bookmark and find it again in Library; show history and a dictionary.

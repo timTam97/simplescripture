@@ -16,7 +16,7 @@ SimpleScripture is an offline Bible study app for the general public, including 
 All study resources are bundled. No app account, login credentials, sample files or content downloads are required.
 
 - Read: Tap the passage reference and choose a book, chapter and verse, e.g. John 3:16. Navigate with chapter arrows; switch between Bible and Commentary.
-- Word study: Enable Strong's Numbers in the Bible display menu, then tap a number to open its dictionary entry. Morphological Tags shows Greek analysis where available.
+- Word study: Tap a tagged KJV word to open its dictionary entry. The default display is “Invisible (tap words for Strong's)”. To see the numbers, choose Numbers under Strong's Numbers in the Bible display menu. Morphological Tags shows Greek analysis where available.
 - Search: Choose Bible or commentary. If prompted, tap Build Index and wait; this builds locally, with no download. Search for "love" and open a result.
 - Library: Tap a verse number > Add Bookmark, then find it in Library. Library also contains history and dictionaries.
 - Settings: Adjust font and size; open About > Credits & licenses for offline notices.
