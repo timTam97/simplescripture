@@ -36,6 +36,13 @@ visual assets before publication.
 - The initial simulator build was checked for absence of Code2000. Its
   preference migration and dedicated test were subsequently removed at the
   user's request; settings code and tests now match the branch's base commit.
+- On 26 December 2026 the interlinear mode added `Resources/PSInterlinear.sqlite`,
+  made from STEPBible-Data revision `5de0a47` under CC BY 4.0. It is credited in
+  the app by `Resources/Notices/STEPBible.txt`; `tools/interlinear/README.md` has
+  its sources and what was changed. The assessment below predates it. CC BY 4.0
+  does not require derived data to be shared alike, but like CC BY-SA it forbids
+  legal or technical measures that stop recipients using what it permits, so the
+  App Store question in the Robinson row below applies to this data too.
 - Attribution and license access are now implemented. The remaining release
   permission, corresponding-source and content-reuse findings remain open.
 
@@ -241,7 +248,7 @@ A deliberately scoped current-source export and publication of the existing
 Git history are different distributions and should be assessed accordingly.
 No history rewriting or deletion is proposed as an automatic action.
 
-The old `tools/swordbake` converter is available at `fa09511^`; it is not part
+The old `tools/swordbake` converter is available at `b47be98^`; it is not part
 of the current checkout. Preserve a documented route to the exact input data,
 converter revision, and generated store. Assess the preferred-source
 requirements for any GPL-covered generated material; do not assert that CC
