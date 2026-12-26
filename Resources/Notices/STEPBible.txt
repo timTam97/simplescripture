@@ -1,0 +1,30 @@
+Hebrew and Greek words: STEPBible data
+
+Translators Amalgamated Hebrew Old Testament (TAHOT), Translators Amalgamated Greek New Testament (TAGNT), and the Translators Expansion of Hebrew and Greek Morphology Codes (TEHMC, TEGMC) · STEPBible-Data revision 5de0a47
+
+The interlinear reading mode uses data created by STEPBible.org, based on work at Tyndale House, Cambridge. It supplies the Hebrew, Aramaic and Greek words, their transliterations, their English glosses, their Strong’s numbers and their parsing.
+
+Source: https://STEPBible.github.io/STEPBible-Data
+Files: https://github.com/STEPBible/STEPBible-Data
+
+License
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Full license text: https://creativecommons.org/licenses/by/4.0/legalcode
+
+This license covers the interlinear data only. The data is supplied as is, without warranty. No endorsement by STEPBible.org or Tyndale House is implied.
+
+Changes made for this app
+The files were converted to a compressed SQLite database holding only what the reader shows.
+
+The New Testament follows the Greek the King James translators used: the words, spellings and word order the data marks for the Textus Receptus or for the King James Version. Words and readings found only in other editions were left out. Where those marks are wrong or missing, the text was corrected from Scrivener’s edition of 1894 and the Greek in CrossWire’s King James module.
+
+The Old Testament leaves out words the data reconstructs from the ancient Greek translation, because they are not in the Hebrew text the King James Version was translated from. In a few places it has the Hebrew the King James Version translates, which the data gives as another edition’s reading.
+
+Verses are numbered as in the King James Version. Paragraph and section signs were removed. Hebrew transliterations were simplified, and some were made again from the vowels. Greek transliterations were made from the Greek for every word, following the source’s scheme. Strong’s numbers were matched to CrossWire’s King James module and the dictionaries in this app, and the parsing codes were rewritten as short labels and plain English. Words that the data parses in two ways, such as the Hebrew numerals, are parsed in one. Mistakes in single words were corrected: in their spelling, transliteration, gloss, Strong’s number or parsing.
+
+English glosses of the Greek
+The source describes these as “Based on Berean Study Bible, with permission”, as that stood on 1 July 2019, “and adapted for this work.” The publishers of the Berean Bible placed its texts in the public domain on 30 April 2023: https://berean.bible/terms.htm
+
+Hebrew text
+The source describes its Hebrew as derived from the Westminster Leningrad Codex 4.20 by way of the OpenScriptures project, checked against other editions and corrected towards the Leningrad Codex.
