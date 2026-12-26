@@ -20,6 +20,7 @@ PocketSword dependency.
 | `Robinson.txt` | `Resources/Robinson.zip`, `mods.d/robinson.conf`, version 2.0. Includes CrossWire's 2002/2009 credit, the original distribution notice and a new format-conversion notice. |
 | `GentiumPlus.txt` | Name records 0, 7, 9 and 13 in the shipped `GentiumPlus-R.ttf` version 1.510. Includes the complete OFL 1.1 and reserved names. |
 | `EzraSIL.txt` | Name records 0, 9 and 13 in the shipped `SILEOT.ttf` version 2.51. Includes both the complete OFL 1.1 and the MIT/X11 notice for Hebrew layout intelligence. |
+| `STEPBible.txt` | Written for the interlinear mode on 26 December 2026 from the licence headers of the STEPBible-Data files at revision `5de0a47f35f0fc13dfe1430d104e5db8a4285f9c` (`tools/interlinear/README.md` has their addresses and what is changed). The licence is CC BY 4.0, which accepts a link in place of its text. The Berean public domain statement was read at `https://berean.bible/terms.htm` the same day. |
 | `CC-BY-SA-3.0.txt` | Complete official English legal code retrieved from `https://creativecommons.org/licenses/by-sa/3.0/legalcode.txt` on 5 October 2026. SHA-256: `3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f`. |
 
 All module archives above were read directly from Git revision

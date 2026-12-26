@@ -8,6 +8,9 @@ iPhone and iPad. All five study resources are included in the app:
 - Strong's Greek and Hebrew dictionaries.
 - Robinson's Greek morphology resource.
 
+The Hebrew, Aramaic and Greek words behind the KJV are included as well, from
+STEPBible's data. They are shown in the [interlinear mode](#interlinear).
+
 Reading and searching work offline. The included resources are fixed; there
 is no catalogue of additional translations or module downloads.
 
@@ -33,8 +36,36 @@ Reading options also include red-letter text, headings, footnotes and
 morphology where the selected resource supplies them. When a word translates
 more than one original word, the entry offers each of its numbers at the top.
 A few numbers have no English word of their own (such as a Greek article) and
-appear only with Numbers. Links inside an entry let you continue your word
+appear only with Numbers or in the interlinear mode. Links inside an entry let you continue your word
 study.
+
+### Interlinear
+
+Choose **Interlinear** in the reader's menu to see the Hebrew, Aramaic or Greek
+behind each verse of the KJV. The verse stands first, as usual, and its original
+words follow in their own order: Hebrew and Aramaic from right to left, Greek
+from left to right. Under each word are its pronunciation in English letters
+and a short translation.
+
+- A word in square brackets, such as `[was]`, is not in the original but is
+  implied by it. A fainter translation is of a word that is in the original but
+  is not usually translated.
+- Turn on **Red Letter** to show the short translations of Christ's words in red,
+  as it does the verse's own text. The Greek stays as it is.
+- Tap a word to see its grammar in plain English and its dictionary entry, if it
+  has one. **Find all occurrences** appears where the KJV's own tags include that
+  word in the verse. It lists the verses the KJV tags, and the KJV leaves many
+  very common Hebrew words untagged, such as those for "all" and "not".
+- Turn on **Morphological Tags** to show each word's grammar in short form under
+  it. In this mode the tags are not shown in the verse itself.
+- Tap a verse number and choose **Copy Hebrew** or **Copy Greek** to copy the
+  verse's original words.
+
+The short translations come from modern scholarship, so they do not always match
+the KJV's wording. The Greek is the text the KJV was translated from. In this mode
+each verse has its own row, whatever Verse Per Line is set to.
+
+### Verses and layout
 
 Tap a verse number to open its actions, including bookmarking the passage.
 Verse-per-line mode separates the verses; prose mode groups Bible verses into

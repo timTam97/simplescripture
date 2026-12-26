@@ -225,12 +225,13 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         selectWorkspace("Read")
         selectReadingMode("Bible")
         openReadingOverflowMenu()
-        // KJV earns six rows; cross-references is deliberately absent (no
-        // OSISScripref filter, no Feature=Scripref). The Strong's row is a
+        // KJV earns seven rows; cross-references is deliberately absent (no
+        // OSISScripref filter, no Feature=Scripref). The last, Interlinear, is
+        // there while the app has the original words. The Strong's row is a
         // submenu whose label carries its choice, `Strong's Numbers, Off`
         // (MEASURED, iOS 27.2: the subtitle is folded into the label).
         let titles = ["Strong's Numbers", "Morphological Tags", "Headings",
-                      "Footnotes", "Red Letter", "Verse Per Line"]
+                      "Footnotes", "Red Letter", "Verse Per Line", "Interlinear"]
         let strongsRow = strongsDisplayRow
         XCTAssertTrue(strongsRow.waitForExistence(timeout: 5))
         for title in titles.dropFirst() {
@@ -247,7 +248,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         XCTAssertEqual(
             rows.map { $0.hasPrefix("\(titles[0]), ") ? titles[0] : $0 },
             titles,
-            "The Bible's display menu is not exactly its six toggles: \(rows)"
+            "The Bible's display menu is not exactly its seven toggles: \(rows)"
         )
         dismissMenu()
         XCTAssertTrue(

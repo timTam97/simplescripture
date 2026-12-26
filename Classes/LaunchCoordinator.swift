@@ -127,8 +127,8 @@ final class LaunchCoordinator {
         // The per-module keys ("<pref>_<module>"), which is where every row of the
         // reader's display menu lives.
         //
-        // `vplPreference` is the one entry the legacy list did not have. Verse Per
-        // Line has been per-module since 2010, but the reset went on removing only
+        // The legacy list did not have `vplPreference`, the two newer Strong's
+        // keys or `interlinearPreference`. Verse Per Line has been per-module since 2010, but the reset went on removing only
         // the unsuffixed key above, which nothing reads — so a reset put the other
         // five KJV rows back to default and left this one as it was, although an
         // absent key reads as ON (`UserDefaults.psDefaultOnPrefs`). Pinned by
@@ -150,6 +150,7 @@ final class LaunchCoordinator {
             Defaults.headingsPreference,
             Defaults.glossesPreference,
             Defaults.vplPreference,
+            Defaults.interlinearPreference,
             Defaults.fontSizePreference,
             Defaults.fontNamePreference,
         ]
