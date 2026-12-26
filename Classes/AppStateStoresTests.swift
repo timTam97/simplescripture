@@ -6951,11 +6951,10 @@ final class AppStateStoresTests: XCTestCase {
         }
     }
 
-    /// A tap on the text that no link takes is a miss, told by a light haptic;
-    /// one a link takes, in either order within the touch, is not, and nor is
-    /// one on the blank end of a line.
+    /// Only an unlinked word triggers missed-tap feedback. A link can claim
+    /// the touch on either side of the tap gesture's callback.
     @MainActor
-    func testATapThatOpensNoLinkIsAMiss() async {
+    func testATapThatOpensNoLinkIsAMiss() async throws {
         let pane = ReaderPaneModel(mode: .bible)
         @MainActor func settle() async {
             // `textTapped` judges a turn later; two hops are past it.
@@ -6963,38 +6962,177 @@ final class AppStateStoresTests: XCTestCase {
             await Task.yield()
         }
 
-        pane.textTapped(onGlyphs: true)
+        pane.textTapped(.text)
         await settle()
         XCTAssertEqual(pane.missedWordTaps, 1, "A tap on a plain word was not a miss.")
 
-        pane.textTapped(onGlyphs: false)
+        pane.textTapped(nil)
         await settle()
         XCTAssertEqual(pane.missedWordTaps, 1, "A tap beside the text was a miss.")
 
+        let nearWord = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H0430"], id: 1))
+        pane.textTapped(.word(nearWord))
+        await settle()
+        XCTAssertEqual(pane.flashedStrongsWord, 1, "The tap in the gap did not flash its nearer word.")
+        XCTAssertEqual(pane.missedWordTaps, 1)
+
         // The link's action after the tap's end, in the same turn.
-        pane.textTapped(onGlyphs: true)
+        let otherWord = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H07225"], id: 2))
+        pane.textTapped(.word(otherWord))
         pane.linkTapped()
         await settle()
+        XCTAssertEqual(pane.flashedStrongsWord, 1, "A native link and the fallback both handled the tap.")
         XCTAssertEqual(pane.missedWordTaps, 1, "A tap a link took was a miss.")
 
         // And before it.
         pane.linkTapped()
-        pane.textTapped(onGlyphs: true)
+        pane.textTapped(.text)
         await settle()
         XCTAssertEqual(pane.missedWordTaps, 1, "A tap a link took first was a miss.")
     }
 
-    /// Where a text's glyphs were drawn: inside a run, between two words, but
-    /// not past the end of the line.
-    func testTheGlyphStoreAnswersWhetherATapLandedOnText() {
-        let store = TextGlyphStore()
-        XCTAssertFalse(store.contains(CGPoint(x: 5, y: 5)))
-        store.replace(with: [CGRect(x: 0, y: 0, width: 300, height: 24),
-                             CGRect(x: 0, y: 24, width: 120, height: 24)])
-        XCTAssertTrue(store.contains(CGPoint(x: 290, y: 10)))
-        XCTAssertTrue(store.contains(CGPoint(x: 60, y: 30)))
-        XCTAssertFalse(store.contains(CGPoint(x: 200, y: 30)),
-                       "The blank end of a line counted as text.")
+    /// A gap belongs to the nearer word on its line. A monospaced font lets
+    /// the test tap either quarter of a rendered space by its column.
+    @MainActor
+    func testTheGlyphStoreAnswersWhetherATapLandedOnText() throws {
+        let god = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H0430"], id: 0))
+        let made = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H06213"], id: 1))
+        let so = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H03651"], id: 2))
+        var text = AttributedString("God made it, so")
+        for (word, url) in [("God", god), ("made", made), ("so", so)] {
+            let range = try XCTUnwrap(text.range(of: word))
+            text[range].link = url
+        }
+        let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
+        text.font = .custom(font.fontName, fixedSize: font.pointSize)
+        let cell = ("M" as NSString).size(withAttributes: [.font: font]).width
+
+        func render(columns: CGFloat) throws -> (store: TextGlyphStore, height: CGFloat) {
+            let store = TextGlyphStore()
+            let renderer = ImageRenderer(
+                content: ChapterTextRenderer.wordTapText(text, linksWords: true)
+                    .textRenderer(VerseTrackingTextRenderer(layoutStore: nil, glyphStore: store))
+                    .frame(width: columns * cell, alignment: .leading)
+            )
+            return (store, try XCTUnwrap(renderer.uiImage).size.height)
+        }
+
+        let wide = try render(columns: 18)
+        func hit(_ column: CGFloat) -> WordTapTarget? {
+            wide.store.target(at: CGPoint(x: column * cell, y: wide.height / 2))
+        }
+        XCTAssertEqual(hit(3.25), .word(god))
+        XCTAssertEqual(hit(3.75), .word(made))
+        XCTAssertEqual(hit(8.25), .word(made))
+        XCTAssertEqual(hit(8.75), .text)
+        XCTAssertEqual(hit(10.5), .text)
+        XCTAssertEqual(hit(12.25), .text)
+        XCTAssertEqual(hit(12.75), .word(so))
+        XCTAssertNil(hit(15.25))
+
+        // The same space after "made" now lies at a line break. The words on
+        // the second line must not give the blank end of the first a target.
+        let wrapped = try render(columns: 9.5)
+        XCTAssertGreaterThan(wrapped.height, wide.height * 1.5)
+        XCTAssertNil(wrapped.store.target(at: CGPoint(x: 8.25 * cell, y: wrapped.height / 4)))
+        XCTAssertEqual(wrapped.store.target(at: CGPoint(x: 3.75 * cell,
+                                                        y: wrapped.height * 0.75)), .word(so))
+    }
+
+    /// "God it" wraps above "beginning". At the same x, a tap on either
+    /// side of the midpoint between these lines belongs to a different word.
+    @MainActor
+    func testVerticalWordTapsUseTheNearerWrappedLine() throws {
+        struct MeasuringRenderer: TextRenderer {
+            let reader: VerseTrackingTextRenderer
+            let lineBounds: OSAllocatedUnfairLock<[CGRect]>
+
+            func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+                let bounds = layout.map { $0.typographicBounds.rect }
+                lineBounds.withLock { $0 = bounds }
+                reader.draw(layout: layout, in: &context)
+            }
+        }
+
+        let god = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H0430"], id: 0))
+        let beginning = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H07225"], id: 1))
+        var text = AttributedString("God it beginning")
+        for (word, url) in [("God", god), ("beginning", beginning)] {
+            let range = try XCTUnwrap(text.range(of: word))
+            text[range].link = url
+        }
+        let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
+        text.font = .custom(font.fontName, fixedSize: font.pointSize)
+        let cell = ("M" as NSString).size(withAttributes: [.font: font]).width
+        let glyphs = TextGlyphStore()
+        let bounds = OSAllocatedUnfairLock(initialState: [CGRect]())
+        let image = ImageRenderer(content: ChapterTextRenderer.wordTapText(text, linksWords: true)
+            .lineSpacing(8)
+            .textRenderer(MeasuringRenderer(
+                reader: VerseTrackingTextRenderer(layoutStore: nil, glyphStore: glyphs),
+                lineBounds: bounds
+            ))
+            .frame(width: 10 * cell, alignment: .leading))
+        _ = try XCTUnwrap(image.uiImage)
+        let lines = bounds.withLock { $0 }
+        XCTAssertEqual(lines.count, 2)
+        // SpatialTapGesture uses text-local coordinates. The renderer's
+        // raster layout can begin below the top of that coordinate space.
+        let firstLine = try XCTUnwrap(lines.first)
+        let upper = firstLine.offsetBy(dx: 0, dy: -firstLine.minY)
+        let lower = try XCTUnwrap(lines.last).offsetBy(dx: 0, dy: -firstLine.minY)
+        let middle = (upper.maxY + lower.minY) / 2
+        func hit(_ column: CGFloat, _ y: CGFloat) -> WordTapTarget? {
+            glyphs.target(at: CGPoint(x: column * cell, y: y))
+        }
+
+        XCTAssertEqual(hit(1.5, upper.midY), .word(god))
+        XCTAssertEqual(hit(1.5, lower.midY), .word(beginning))
+        XCTAssertGreaterThan(lower.minY - upper.maxY, 2)
+        XCTAssertEqual(hit(1.5, middle - 0.5), .word(god))
+        XCTAssertEqual(hit(1.5, middle + 0.5), .word(beginning))
+        XCTAssertEqual(hit(5, upper.midY), .text, "The unlinked word still reports a miss.")
+        XCTAssertNil(hit(5, upper.maxY + 1), "Blank space below an unlinked word should stay quiet.")
+        XCTAssertNil(hit(8, middle - 0.5), "The longer line must not claim the short line's blank end.")
+        XCTAssertNil(hit(1.5, lower.maxY + 7), "A distant tap below the verse should stay quiet.")
+    }
+
+    /// Flowing paragraphs need both the word gap and the verse number on each
+    /// line. Repeated words have different link IDs in the two verses.
+    @MainActor
+    func testFlowingParagraphKeepsWordGapTargetsAndVersePositions() throws {
+        let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
+        let cell = ("M" as NSString).size(withAttributes: [.font: font]).width
+        var paragraph = Text(verbatim: "")
+        var expected: [(verse: Int, god: URL, made: URL)] = []
+        for verse in 7...8 {
+            let god = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H0430"], id: 2 * verse))
+            let made = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H06213"], id: 2 * verse + 1))
+            var text = AttributedString(verse == 7 ? "God made " : "God made")
+            for (word, url) in [("God", god), ("made", made)] {
+                let range = try XCTUnwrap(text.range(of: word))
+                text[range].link = url
+            }
+            let piece = ChapterTextRenderer.wordTapText(text, linksWords: true)
+                .customAttribute(VerseTextAttribute(verse: verse))
+            paragraph = Text("\(paragraph)\(piece)")
+            expected.append((verse, god, made))
+        }
+        let glyphs = TextGlyphStore()
+        let verses = VerseLayoutStore()
+        let renderer = ImageRenderer(
+            content: paragraph
+                .font(.custom(font.fontName, fixedSize: font.pointSize))
+                .textRenderer(VerseTrackingTextRenderer(layoutStore: verses, glyphStore: glyphs))
+                .frame(width: 9.5 * cell, alignment: .leading)
+        )
+        let height = try XCTUnwrap(renderer.uiImage).size.height
+        for (row, expectedLine) in expected.enumerated() {
+            let y = height * (CGFloat(row) + 0.5) / 2
+            XCTAssertEqual(verses.verse(at: y, fallback: 0), expectedLine.verse)
+            XCTAssertEqual(glyphs.target(at: CGPoint(x: 3.25 * cell, y: y)), .word(expectedLine.god))
+            XCTAssertEqual(glyphs.target(at: CGPoint(x: 3.75 * cell, y: y)), .word(expectedLine.made))
+        }
     }
 
     /// A tapped word is flashed for `strongsFlashDuration` and then let go; a

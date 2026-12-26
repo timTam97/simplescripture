@@ -1177,9 +1177,19 @@ final class ReaderPaneModel {
         route(link)
     }
 
-    /// Taps on text whose words are links (Underlined Words, Invisible) that
-    /// no link took: each is a light haptic (`MissedWordTapFeedback`), saying
-    /// the word tapped has no entry. Counted by `textTapped`.
+    /// Native and expanded word targets share the same flash and lookup.
+    @discardableResult
+    func openChapterLink(_ url: URL) -> Bool {
+        guard let link = InlineLink(url: url) else { return false }
+        if let word = InlineLink.strongsWordID(of: url) {
+            flashStrongsWord(word)
+        }
+        handle(link: link)
+        return true
+    }
+
+    /// Counts taps on unlinked words in Underlined Words and Invisible modes.
+    /// Each increment triggers `MissedWordTapFeedback`.
     private(set) var missedWordTaps = 0
     @ObservationIgnored private var lastLinkTap: ContinuousClock.Instant?
 
@@ -1193,21 +1203,19 @@ final class ReaderPaneModel {
         lastLinkTap = .now
     }
 
-    /// A tap on the text ended: on its glyphs, or on the blank end of a line.
-    /// On the glyphs, and with no link opened by the same touch, it is a miss
-    /// (`missedWordTaps`).
-    ///
-    /// Judged one main-queue turn later, not now: the text's own link gesture
-    /// and this tap end in the same pass, in an order SwiftUI does not
-    /// promise, so the link may not have said so yet.
-    func textTapped(onGlyphs: Bool) {
-        guard onGlyphs else { return }
+    /// Wait one turn for SwiftUI's native link action before using the
+    /// rendered word's expanded hit area.
+    func textTapped(_ target: WordTapTarget?) {
+        guard let target else { return }
         let tapped = ContinuousClock.now
         Task { @MainActor [weak self] in
             guard let self else { return }
             if let link = self.lastLinkTap,
                link > tapped - Self.linkTapWindow { return }
-            self.missedWordTaps += 1
+            switch target {
+            case .word(let url): self.openChapterLink(url)
+            case .text: self.missedWordTaps += 1
+            }
         }
     }
 

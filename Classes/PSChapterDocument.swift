@@ -84,9 +84,13 @@ enum InlineLink: Equatable, Hashable {
         return components.url
     }
 
+    static func isStrongsWordURL(_ url: URL) -> Bool {
+        url.scheme == "pslink" && url.host == "strongsword"
+    }
+
     /// The word a `strongsWordURL` names, nil for any other link.
     static func strongsWordID(of url: URL) -> Int? {
-        guard url.scheme == "pslink", url.host == "strongsword" else { return nil }
+        guard isStrongsWordURL(url) else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
         return items?.first { $0.name == "at" }?.value.flatMap { Int($0) }
     }

@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// Strong's links in the chapter, and the lexicon entries they open.
 final class StudyPopupUITests: SimpleScriptureUITestCase {
@@ -239,6 +240,94 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
             ).firstMatch.exists,
             "the study popup did not open on H7225"
         )
+    }
+
+    /// A tap on either side of the space in “In the beginning God” opens
+    /// the nearer word's entry. The link frames locate the space on screen.
+    @MainActor
+    func testSpaceBetweenStrongsWordsOpensTheNearerEntry() {
+        let readerArguments = app.launchArguments + [
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "26",
+        ]
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "YES"]
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+
+        func tapGap(at fraction: CGFloat, expecting reference: String) {
+            let beginning = strongsWordLink("pslink://strongsword/H07225")
+            let god = strongsWordLink("pslink://strongsword/H0430")
+            XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+            XCTAssertTrue(god.exists)
+            let left = beginning.frame
+            let right = god.frame
+            XCTAssertEqual(left.midY, right.midY, accuracy: 1, "The links must share a line.")
+            let gap = right.minX - left.maxX
+            XCTAssertGreaterThan(gap, 0, "The two links must have a visible space between them.")
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: gap * fraction, dy: 0))
+                .tap()
+
+            let popup = app.descendants(matching: .any)["study.popup"].firstMatch
+            XCTAssertTrue(popup.waitForExistence(timeout: 10), "Tapping the space opened no entry.")
+            XCTAssertTrue(popup.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", reference)
+            ).firstMatch.exists, "The tap at \(fraction) of the gap should open \(reference).")
+        }
+
+        tapGap(at: 0.25, expecting: "H7225")
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "NO"]
+        openGenesis1WithStrongsNumbers(shownAs: .underlinedWords)
+        tapGap(at: 0.75, expecting: "H430")
+    }
+
+    /// At 26 pt, Genesis 1:1 wraps with "and" below "In the beginning".
+    /// Tap at the same horizontal position in the blank area below the
+    /// letters of the upper word and above the letters of the lower word.
+    @MainActor
+    func testTapsBetweenWrappedLinesOpenTheNearerStrongsWord() throws {
+        let font = try XCTUnwrap(UIFont(name: "Georgia", size: 26))
+        let readerArguments = app.launchArguments + [
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "26",
+            "-morphPreference_KJV", "NO",
+            "-footnotesPreference_KJV", "NO",
+        ]
+        func tapBetweenLines(nearUpperWord: Bool) {
+            let beginning = strongsWordLink("pslink://strongsword/H07225")
+            let and = strongsWordLink("pslink://strongsword/H0853")
+            XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+            XCTAssertTrue(and.exists)
+            XCTAssertEqual(and.label, "and")
+            let upper = beginning.frame
+            let lower = and.frame
+            let left = max(upper.minX, lower.minX)
+            let right = min(upper.maxX, lower.maxX)
+            XCTAssertGreaterThan(right - left, 4, "The two words must overlap horizontally.")
+            // The upper accessibility frame includes the interline leading.
+            // The typographic gap ends at the lower frame's top edge.
+            let pitch = lower.minY - upper.minY
+            XCTAssertLessThan(pitch, 2 * font.lineHeight, "The words must be on adjacent lines.")
+            let leading = min(font.pointSize * 0.4, pitch - font.lineHeight)
+            XCTAssertGreaterThan(leading, 4, "Expected interline leading between \(upper) and \(lower).")
+            let y = lower.minY - leading * (nearUpperWord ? 0.75 : 0.25)
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: (left + right) / 2 - app.frame.minX, dy: y - app.frame.minY))
+                .tap()
+
+            let reference = nearUpperWord ? "H7225" : "H853"
+            let popup = app.descendants(matching: .any)["study.popup"].firstMatch
+            XCTAssertTrue(popup.waitForExistence(timeout: 10), "A tap between the lines opened no entry.")
+            XCTAssertTrue(popup.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", reference)
+            ).firstMatch.exists, "Expected the nearer word’s entry, \(reference).")
+        }
+
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "YES"]
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+        tapBetweenLines(nearUpperWord: true)
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "NO"]
+        openGenesis1WithStrongsNumbers(shownAs: .underlinedWords)
+        tapBetweenLines(nearUpperWord: false)
     }
 
     // MARK: - Helpers
