@@ -289,7 +289,7 @@
 "PreferencesStrongsDisplayOff" = "Off";
 "PreferencesStrongsDisplayNumbers" = "Numbers";
 "PreferencesStrongsDisplayWords" = "Underlined Words";
-"PreferencesStrongsDisplayInvisible" = "invisible (tap for Strongs)";
+"PreferencesStrongsDisplayInvisible" = "Invisible (tap words for Strong's)";
 // The study popup's selector for a word with several Strong's numbers (VoiceOver
 // reads it; the segments show the numbers).
 "StrongsWordNumbersPicker" = "Strong's Numbers";
