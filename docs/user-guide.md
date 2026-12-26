@@ -22,8 +22,8 @@ instead of sliding. Switch between Bible and Commentary to read the passage
 or Matthew Henry's notes.
 
 In the KJV, tap a tagged word or phrase to open its Hebrew or Greek dictionary
-entry. On first launch, **invisible (tap for Strongs)** shows the words as
-ordinary text. The word you tap briefly flashes blue as its entry opens.
+entry. On first launch, **Invisible (tap words for Strong's)** shows the words
+as ordinary text. The word you tap briefly flashes blue as its entry opens.
 To change the display, open the reader's menu and choose **Strong's Numbers**.
 **Underlined Words** marks the words you can tap. **Numbers** shows a tappable
 number after each tagged word or phrase. **Off** turns off Strong's links

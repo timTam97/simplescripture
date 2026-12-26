@@ -340,7 +340,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         )
         let word = strongsWordLink("pslink://strongsword/H07225")
         let marker = app.links["pslink://strongs/Hebrew/07225"]
-        let invisibleLabel = "invisible (tap for Strongs)"
+        let invisibleLabel = "Invisible (tap words for Strong's)"
 
         chooseStrongsDisplay("Underlined Words")
         XCTAssertTrue(word.waitForExistence(timeout: 10),
