@@ -45,6 +45,11 @@ paragraphs.
 Choose the Bible or commentary, then build its search index when prompted.
 The index is created on your device from the included text; it is not a download.
 
+To search from the reader, select words in the Bible or commentary and choose
+**Search** in the menu beside Copy. Search opens on the text you were reading
+and looks for those words together, in the whole of it. The menu offers Search
+for words from one verse at a time.
+
 Enter words or a phrase. Search options let you match all words, any word or
 an exact phrase, and narrow the search to the Old Testament, New Testament or
 whole text. Strong's searching is available for the KJV.
