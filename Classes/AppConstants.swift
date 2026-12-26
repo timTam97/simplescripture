@@ -98,6 +98,9 @@ enum Defaults {
     static let headingsPreference          = "headingsPreference"
     static let redLetterPreference         = "redLetterPreference"
     static let vplPreference               = "vplPreference"
+    /// Each verse with its Hebrew, Aramaic or Greek words under it. Absent reads
+    /// as off.
+    static let interlinearPreference       = "interlinearPreference"
     static let greekAccentsPreference      = "greekAccentsPreference"
     static let hvpPreference               = "hvpPreference"
     static let hebrewCantillationPreference = "hebrewCantillationPreference"

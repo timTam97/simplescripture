@@ -33,6 +33,9 @@
 //  KJV's pilcrows. With it ON (the default: an absent pref reads as on), each
 //  verse is its own row. See `ChapterParagraph`.
 //
+//  With Interlinear on, each verse is its own row whatever that pref says, with
+//  its Hebrew or Greek words under it (`SwiftUIInterlinearView.swift`).
+//
 //  ── Scroll position: identity, not pixels ─────────────────────────────────
 //
 //  `ScrollPosition(id:)` addresses a verse by identity and
@@ -758,6 +761,9 @@ struct ChapterTextView: View {
     let pane: ReaderPaneModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How much the system's text size enlarges the chapter's text, times 100: a
+    /// scaled value is rounded to a pixel, too coarse for a value near 1.
+    @ScaledMetric private var textScalePercent: CGFloat = 100
 
     var body: some View {
         @Bindable var pane = pane
@@ -765,15 +771,32 @@ struct ChapterTextView: View {
         // say which scroll view it is reporting for: a page turn leaves the old one
         // on screen, still live, until its slide ends — see `scrollSurface`.
         let surface = pane.scrollSurface
+        // Likewise the original words. A page being turned away stays on screen
+        // for the length of the slide, and a row that read them from the pane
+        // would show the new chapter's Hebrew under the old chapter's verse.
+        let interlinear = pane.interlinear
+        let showsParsing = pane.showsInterlinearParsing
 
         GeometryReader { proxy in
+            let interlinearMetrics = interlinear.map {
+                InterlinearMetrics(
+                    style: pane.textStyle, script: $0.script,
+                    availableWidth: proxy.size.width - 2 * horizontalPadding,
+                    textScale: textScalePercent / 100
+                )
+            }
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let message = pane.document.emptyMessage {
                         EmptyChapterNotice(message: message)
-                    } else if pane.versePerLine {
+                    } else if pane.rowLayout != .paragraphs {
                         ForEach(pane.document.verses) { verse in
-                            VerseRow(verse: verse, pane: pane, style: pane.textStyle)
+                            VerseRow(verse: verse, pane: pane, style: pane.textStyle,
+                                     interlinear: interlinearMetrics,
+                                     words: interlinear?.words[verse.number],
+                                     titleWords: verse.number == 1
+                                         ? interlinear?.words[0] : nil,
+                                     showsParsing: showsParsing)
                                 .id(verse.number)
                                 .tracksTopmostVerse(verse.number, pane: pane,
                                                     surface: surface)
@@ -790,8 +813,9 @@ struct ChapterTextView: View {
                 .scrollTargetLayout()
                 // Paragraphs and individual verses reuse the same numeric IDs.
                 // Replace the lazy row stack when switching layouts so cached
-                // paragraphs cannot remain alongside the new verse rows.
-                .id(pane.versePerLine)
+                // paragraphs cannot remain alongside the new verse rows, nor
+                // rows' heights without their original words.
+                .id(pane.rowLayout)
             }
             .scrollPosition($pane.scrollPosition)
             // NO scroll edge effect at the BOTTOM: the text runs crisp under the
@@ -1309,16 +1333,31 @@ private struct ParagraphRow: View {
     }
 }
 
-/// One verse on its own row — the verse-per-line layout.
+/// One verse on its own row — the verse-per-line layout, and with `interlinear`
+/// the verse's original words under it.
 private struct VerseRow: View {
     let verse: ChapterVerse
     let pane: ReaderPaneModel
     let style: ChapterTextRenderer.Style
+    /// The interlinear page's measurements, nil in any other layout.
+    let interlinear: InterlinearMetrics?
+    /// The verse's original words, and those of a Psalm's title, which stand in
+    /// its first verse's row. Handed in and not read from the pane: see
+    /// `ChapterTextView.body`.
+    let words: [InterlinearWord]?
+    let titleWords: [InterlinearWord]?
+    let showsParsing: Bool
 
     var body: some View {
+        let titleHeading = verse.headings.lastIndex(where: \.isCanonical)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(verse.headings.enumerated()), id: \.offset) { _, heading in
+            ForEach(Array(verse.headings.enumerated()), id: \.offset) { index, heading in
                 HeadingRow(heading: heading, pane: pane, style: style)
+                // A Psalm's title is in verse 1's headings. Under the heading,
+                // so its words show when it does.
+                if index == titleHeading {
+                    original(titleWords)
+                }
             }
             // The intro has no label, and none of its own text once its title has
             // been hoisted into the heading above (`CHAPTER n.`, with Headings on).
@@ -1329,9 +1368,27 @@ private struct VerseRow: View {
                 ChapterRunsText(text: ChapterTextRenderer.wordTapText(labelled, linksWords: linksWords),
                                 pane: pane, style: style, linksWords: linksWords)
                     .padding(.bottom, style.fontSize * 0.35)
+                if !verse.isIntro {
+                    original(words)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // The interlinear column is narrower than a wide page, and centred in it.
+        // The row itself is the page's width in every layout: the scroll view
+        // lines a row's leading edge up with the content's (see the file header).
+        .frame(maxWidth: interlinear?.columnWidth ?? .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The Hebrew or Greek of a verse, with the space above and under it.
+    @ViewBuilder
+    private func original(_ words: [InterlinearWord]?) -> some View {
+        if let interlinear, let words {
+            InterlinearWordsView(words: words, metrics: interlinear,
+                                 showsParsing: showsParsing, pane: pane)
+                .padding(.top, interlinear.gapAboveWords)
+                .padding(.bottom, interlinear.gapAfterVerse)
+        }
     }
 
     private var labelled: AttributedString {
@@ -1456,17 +1513,31 @@ struct EntryTextView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(document.blocks) { block in
-                    Text(attributed(block))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, blockSpacing(block))
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, topInset)
-            .padding(.bottom, 28)
+            EntryBlocksView(document: document, openLink: openLink, style: style,
+                            usesSystemFace: usesSystemFace)
+                .padding(.top, topInset)
         }
+    }
+}
+
+/// An entry's blocks, for a page of its own (`EntryTextView`) or as the end of a
+/// longer one (an original word's popup). The properties are `EntryTextView`'s.
+struct EntryBlocksView: View {
+    let document: EntryDocument
+    var openLink: ((EntryLink) -> Void)?
+    var style: ChapterTextRenderer.Style = .current()
+    var usesSystemFace = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(document.blocks) { block in
+                Text(attributed(block))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, blockSpacing(block))
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 28)
         .environment(\.openURL, OpenURLAction { url in
             // `.handled` is claimed ONLY when there is a handler: returning `.handled`
             // with no handler silently eats the tap on a link that looks live. Both
@@ -1500,7 +1571,7 @@ struct EntryTextView: View {
             // The body size is the preference against a legibility FLOOR (see
             // `minimumBodySize`), so the bottom of the slider range is inert here
             // while the chapter text keeps shrinking.
-            let base = max(style.fontSize, Self.minimumBodySize)
+            let base = max(style.fontSize, EntryTextView.minimumBodySize)
             var size = base
             if run.style.contains(.smaller) {
                 size = max(base - 2, 9)

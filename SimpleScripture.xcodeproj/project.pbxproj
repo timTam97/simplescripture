@@ -25,6 +25,7 @@
 		339FDC97309D68B000CA6C28 /* SimpleScripture App Icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 339FDC96309D68B000CA6C28 /* SimpleScripture App Icon.icon */; };
 		5A1F70B0000000000000C002 /* AppConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000C001 /* AppConstants.swift */; };
 		5A1F70B0000000000000CA02 /* PSContent.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000CA01 /* PSContent.sqlite */; };
+		5A1F70B0000000000000IL22 /* PSInterlinear.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL21 /* PSInterlinear.sqlite */; };
 		5A1F70B0000000000000CB02 /* Versification-KJV.json in Resources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000CB01 /* Versification-KJV.json */; };
 		5A1F70B0000000000000CB04 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000CB03 /* PrivacyInfo.xcprivacy */; };
 		5A1F70B0000000000000CS02 /* PSContentStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000CS01 /* PSContentStoreTests.swift */; };
@@ -42,6 +43,8 @@
 		5A1F70B0000000000000RS02 /* PSRefSemanticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000RS01 /* PSRefSemanticsTests.swift */; };
 		5A1F70B0000000000000WAVE9T2 /* PSChapterDocumentParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000WAVE9T1 /* PSChapterDocumentParityTests.swift */; };
 		5A1F70B000000000000SPT02 /* PSSearchIndexParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B000000000000SPT01 /* PSSearchIndexParityTests.swift */; };
+		5A1F70B0000000000000IL32 /* PSInterlinearStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL31 /* PSInterlinearStoreTests.swift */; };
+		5A1F70B0000000000000IL42 /* SwiftUIInterlinearViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */; };
 		5A1F70B00000000000CTR102 /* PSContentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR101 /* PSContentStore.swift */; };
 		5A1F70B00000000000CTR202 /* PSBookOSISResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR201 /* PSBookOSISResolver.swift */; };
 		5A1F70B00000000000CTR302 /* PSChapterExpander.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR301 /* PSChapterExpander.swift */; };
@@ -51,6 +54,8 @@
 		5A1F70B00000000000WAVE902 /* PSChapterDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000WAVE901 /* PSChapterDocument.swift */; };
 		5A1F70B00000000000WAVE912 /* SwiftUINativeReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000WAVE911 /* SwiftUINativeReader.swift */; };
 		5A1F70B00000000000WAVE922 /* PSEntryDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000WAVE921 /* PSEntryDocument.swift */; };
+		5A1F70B0000000000000IL02 /* PSInterlinearStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL01 /* PSInterlinearStore.swift */; };
+		5A1F70B0000000000000IL12 /* SwiftUIInterlinearView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */; };
 		5A1F70B00000000000ZK002 /* PSModuleController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000ZK001 /* PSModuleController.swift */; };
 		5A1F70B00000000000ZS002 /* SimpleScriptureAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000ZS001 /* SimpleScriptureAppDelegate.swift */; };
 		A100000000000000000001F3 /* PSSearchEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000F3 /* PSSearchEngine.swift */; };
@@ -81,6 +86,7 @@
 		B2B000000000000000000005 /* StudyPopupUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A000000000000000000005 /* StudyPopupUITests.swift */; };
 		B2B000000000000000000006 /* SearchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A000000000000000000006 /* SearchUITests.swift */; };
 		B2B000000000000000000007 /* LibraryAndSettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A000000000000000000007 /* LibraryAndSettingsUITests.swift */; };
+		5A1F70B0000000000000IL52 /* InterlinearUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL51 /* InterlinearUITests.swift */; };
 		D2BFE5F925E9C43D00E04366 /* libiconv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = D2BFE5F825E9C43D00E04366 /* libiconv.tbd */; };
 		D2BFE5FF25E9C52100E04366 /* CoreServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D2BFE5FE25E9C52100E04366 /* CoreServices.framework */; };
 		D2CF000126D100000000A001 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = D2CF000026D100000000A001 /* LaunchScreen.storyboard */; };
@@ -131,6 +137,7 @@
 		339FDC96309D68B000CA6C28 /* SimpleScripture App Icon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = "SimpleScripture App Icon.icon"; sourceTree = "<group>"; };
 		5A1F70B0000000000000C001 /* AppConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConstants.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000CA01 /* PSContent.sqlite */ = {isa = PBXFileReference; lastKnownFileType = file; name = PSContent.sqlite; path = Resources/PSContent.sqlite; sourceTree = "<group>"; };
+		5A1F70B0000000000000IL21 /* PSInterlinear.sqlite */ = {isa = PBXFileReference; lastKnownFileType = file; name = PSInterlinear.sqlite; path = Resources/PSInterlinear.sqlite; sourceTree = "<group>"; };
 		5A1F70B0000000000000CB01 /* Versification-KJV.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "Versification-KJV.json"; path = "Resources/Versification-KJV.json"; sourceTree = "<group>"; };
 		5A1F70B0000000000000CB03 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = Resources/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5A1F70B0000000000000CS01 /* PSContentStoreTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSContentStoreTests.swift; path = Classes/PSContentStoreTests.swift; sourceTree = "<group>"; };
@@ -150,6 +157,8 @@
 		5A1F70B0000000000000RS01 /* PSRefSemanticsTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSRefSemanticsTests.swift; path = Classes/PSRefSemanticsTests.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000WAVE9T1 /* PSChapterDocumentParityTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSChapterDocumentParityTests.swift; path = Classes/PSChapterDocumentParityTests.swift; sourceTree = "<group>"; };
 		5A1F70B000000000000SPT01 /* PSSearchIndexParityTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSSearchIndexParityTests.swift; path = Classes/PSSearchIndexParityTests.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000IL31 /* PSInterlinearStoreTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSInterlinearStoreTests.swift; path = Classes/PSInterlinearStoreTests.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = SwiftUIInterlinearViewTests.swift; path = Classes/SwiftUIInterlinearViewTests.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR101 /* PSContentStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSContentStore.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR201 /* PSBookOSISResolver.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSBookOSISResolver.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR301 /* PSChapterExpander.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSChapterExpander.swift; sourceTree = "<group>"; };
@@ -159,6 +168,8 @@
 		5A1F70B00000000000WAVE901 /* PSChapterDocument.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSChapterDocument.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000WAVE911 /* SwiftUINativeReader.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUINativeReader.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000WAVE921 /* PSEntryDocument.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSEntryDocument.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000IL01 /* PSInterlinearStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSInterlinearStore.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUIInterlinearView.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000ZK001 /* PSModuleController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PSModuleController.swift; path = Classes/PSModuleController.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000ZS001 /* SimpleScriptureAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SimpleScriptureAppDelegate.swift; path = Classes/SimpleScriptureAppDelegate.swift; sourceTree = "<group>"; };
 		8D1107310486CEB800E47090 /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = misc/icon/Info.plist; sourceTree = "<group>"; };
@@ -192,6 +203,7 @@
 		B2A000000000000000000005 /* StudyPopupUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StudyPopupUITests.swift; path = Tests/StudyPopupUITests.swift; sourceTree = "<group>"; };
 		B2A000000000000000000006 /* SearchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SearchUITests.swift; path = Tests/SearchUITests.swift; sourceTree = "<group>"; };
 		B2A000000000000000000007 /* LibraryAndSettingsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryAndSettingsUITests.swift; path = Tests/LibraryAndSettingsUITests.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000IL51 /* InterlinearUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = InterlinearUITests.swift; path = Tests/InterlinearUITests.swift; sourceTree = "<group>"; };
 		D2BFDF4425E47C8C00E04366 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		D2BFE5F825E9C43D00E04366 /* libiconv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libiconv.tbd; path = usr/lib/libiconv.tbd; sourceTree = SDKROOT; };
 		D2BFE5FB25E9C4FD00E04366 /* MobileCoreServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MobileCoreServices.framework; path = System/Library/Frameworks/MobileCoreServices.framework; sourceTree = SDKROOT; };
@@ -439,6 +451,8 @@
 				5A1F70B00000000000WAVE901 /* PSChapterDocument.swift */,
 				5A1F70B00000000000WAVE911 /* SwiftUINativeReader.swift */,
 				5A1F70B00000000000WAVE921 /* PSEntryDocument.swift */,
+				5A1F70B0000000000000IL01 /* PSInterlinearStore.swift */,
+				5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */,
 				5A1F70B00000000000VTE01 /* PSVerseTextEntry.swift */,
 			);
 			name = "PS-other";
@@ -496,6 +510,7 @@
 				052851B91226611C00A99ECD /* zips */,
 				052851B8122660F600A99ECD /* img */,
 				5A1F70B0000000000000CA01 /* PSContent.sqlite */,
+				5A1F70B0000000000000IL21 /* PSInterlinear.sqlite */,
 				5A1F70B0000000000000CB01 /* Versification-KJV.json */,
 				5A1F70B0000000000000CB03 /* PrivacyInfo.xcprivacy */,
 			);
@@ -536,6 +551,8 @@
 				5A1F70B0000000000000WAVE9T1 /* PSChapterDocumentParityTests.swift */,
 				5A1F70B0000000000000RS01 /* PSRefSemanticsTests.swift */,
 				5A1F70B000000000000SPT01 /* PSSearchIndexParityTests.swift */,
+				5A1F70B0000000000000IL31 /* PSInterlinearStoreTests.swift */,
+				5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */,
 				5A1F70B0000000000000F003 /* SimpleScriptureTests-Bridging-Header.h */,
 			);
 			name = PocketSwordTests;
@@ -552,6 +569,7 @@
 				B2A000000000000000000005 /* StudyPopupUITests.swift */,
 				B2A000000000000000000006 /* SearchUITests.swift */,
 				B2A000000000000000000007 /* LibraryAndSettingsUITests.swift */,
+				5A1F70B0000000000000IL51 /* InterlinearUITests.swift */,
 			);
 			name = PocketSwordUITests;
 			sourceTree = "<group>";
@@ -666,6 +684,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5A1F70B0000000000000CA02 /* PSContent.sqlite in Resources */,
+				5A1F70B0000000000000IL22 /* PSInterlinear.sqlite in Resources */,
 				5A1F70B0000000000000CB02 /* Versification-KJV.json in Resources */,
 				5A1F70B0000000000000CB04 /* PrivacyInfo.xcprivacy in Resources */,
 				E9BD1D540ED34003006A60E9 /* LICENSE.txt in Resources */,
@@ -721,6 +740,8 @@
 				5A1F70B00000000000WAVE902 /* PSChapterDocument.swift in Sources */,
 				5A1F70B00000000000WAVE912 /* SwiftUINativeReader.swift in Sources */,
 				5A1F70B00000000000WAVE922 /* PSEntryDocument.swift in Sources */,
+				5A1F70B0000000000000IL02 /* PSInterlinearStore.swift in Sources */,
+				5A1F70B0000000000000IL12 /* SwiftUIInterlinearView.swift in Sources */,
 				5A1F70B00000000000VTE02 /* PSVerseTextEntry.swift in Sources */,
 				5A1F70B00000000000CTR302 /* PSChapterExpander.swift in Sources */,
 				5A1F70B00000000000CTR202 /* PSBookOSISResolver.swift in Sources */,
@@ -753,6 +774,8 @@
 				5A1F70B0000000000000WAVE9T2 /* PSChapterDocumentParityTests.swift in Sources */,
 				5A1F70B0000000000000RS02 /* PSRefSemanticsTests.swift in Sources */,
 				5A1F70B000000000000SPT02 /* PSSearchIndexParityTests.swift in Sources */,
+				5A1F70B0000000000000IL32 /* PSInterlinearStoreTests.swift in Sources */,
+				5A1F70B0000000000000IL42 /* SwiftUIInterlinearViewTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -768,6 +791,7 @@
 				B2B000000000000000000005 /* StudyPopupUITests.swift in Sources */,
 				B2B000000000000000000006 /* SearchUITests.swift in Sources */,
 				B2B000000000000000000007 /* LibraryAndSettingsUITests.swift in Sources */,
+				5A1F70B0000000000000IL52 /* InterlinearUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

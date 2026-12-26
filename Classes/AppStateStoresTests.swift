@@ -383,6 +383,14 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertTrue(robinsonText.contains("2009"))
         XCTAssertTrue(robinsonText.contains("https://creativecommons.org/licenses/by-sa/3.0/"))
         XCTAssertTrue(robinsonText.contains("converted"))
+        // What the interlinear data's licence asks for: the two credits, the link to
+        // the source, the licence, and that it was changed.
+        let stepBible = try AboutNotice.interlinear.text()
+        XCTAssertTrue(stepBible.contains("STEPBible.org"))
+        XCTAssertTrue(stepBible.contains("Tyndale House"))
+        XCTAssertTrue(stepBible.contains("https://STEPBible.github.io/STEPBible-Data"))
+        XCTAssertTrue(stepBible.contains("https://creativecommons.org/licenses/by/4.0/"))
+        XCTAssertTrue(stepBible.contains("Changes made for this app"))
         let ezra = try XCTUnwrap(AboutNotice.fonts.first { $0.id == "ezra" })
         let ezraText = try ezra.text()
         XCTAssertTrue(ezraText.contains("Ralph Hancock and John Hudson"))
@@ -1575,7 +1583,7 @@ final class AppStateStoresTests: XCTestCase {
     /// as ON, and `psDefaultOnPrefs` says so with the reset in mind.
     ///
     /// The keys come from `ReaderDisplayToggle.toggles`, not from a list written
-    /// here, so a seventh row cannot be left out of the reset unnoticed.
+    /// here, so an eighth row cannot be left out of the reset unnoticed.
     func testResetClearsEveryDisplayToggleTheReaderOffers() throws {
         let store = try XCTUnwrap(
             PSContentStore.shared,
@@ -1583,9 +1591,10 @@ final class AppStateStoresTests: XCTestCase {
         )
         let toggles = ReaderDisplayToggle.toggles(
             forModule: BundledModules.bible,
-            store: store
+            store: store,
+            hasInterlinear: true
         )
-        XCTAssertFalse(toggles.isEmpty)
+        XCTAssertEqual(toggles.count, 7)
         // Every key a row writes: the Strong's row writes three (`StrongsDisplay`).
         let preferences = toggles.flatMap(\.preferences)
         XCTAssertTrue(preferences.contains(Defaults.strongsUnderlinePreference))
@@ -4207,9 +4216,13 @@ final class AppStateStoresTests: XCTestCase {
     }
 
     /// The per-module display toggles a module's BAKED feature set earns it:
-    /// **KJV yields exactly six rows, and Cross-references is not among them** (no
+    /// **KJV yields exactly seven rows, and Cross-references is not among them** (no
     /// `OSISScripref` filter, no `Feature=Scripref`), while **MHCC yields zero**,
     /// which hides the control instead of presenting an empty menu.
+    ///
+    /// The seventh, Interlinear, is not the feature set's: its words are in a file
+    /// of their own (`PSInterlinearStore`). Without that file KJV has the other
+    /// six, in the same order.
     func testDisplayTogglesMatchBakedFeatureSets() throws {
         let store = try XCTUnwrap(
             PSContentStore.shared,
@@ -4218,18 +4231,30 @@ final class AppStateStoresTests: XCTestCase {
 
         let kjv = ReaderDisplayToggle.toggles(
             forModule: BundledModules.bible,
-            store: store
+            store: store,
+            hasInterlinear: true
         )
         XCTAssertEqual(
             kjv.map(\.id),
-            ["strongs", "morph", "headings", "footnotes", "redLetter", "vpl"],
-            "KJV earns six rows in this order, with no cross-references row."
+            ["strongs", "morph", "headings", "footnotes", "redLetter", "vpl",
+             "interlinear"],
+            "KJV earns seven rows in this order, with no cross-references row."
+        )
+        XCTAssertEqual(
+            ReaderDisplayToggle.toggles(
+                forModule: BundledModules.bible,
+                store: store,
+                hasInterlinear: false
+            ),
+            Array(kjv.dropLast()),
+            "Without the original words there is no Interlinear row, and no other change."
         )
         XCTAssertFalse(kjv.contains { $0.id == "xref" })
         // Strong's is a choice of four (`StrongsDisplay`) over three keys; every
         // other row is a flip of one.
         XCTAssertEqual(kjv.map(\.control),
-                       [.strongsDisplay, .toggle, .toggle, .toggle, .toggle, .toggle])
+                       [.strongsDisplay, .toggle, .toggle, .toggle, .toggle, .toggle,
+                        .toggle])
         XCTAssertEqual(kjv.first?.preferences,
                        [Defaults.strongsPreference, Defaults.strongsUnderlinePreference,
                         Defaults.strongsInvisiblePreference])
@@ -4244,13 +4269,16 @@ final class AppStateStoresTests: XCTestCase {
                 Defaults.footnotesPreference,
                 Defaults.redLetterPreference,
                 Defaults.vplPreference,
+                Defaults.interlinearPreference,
             ]
         )
+        XCTAssertEqual(Defaults.interlinearPreference, "interlinearPreference")
 
         XCTAssertTrue(
             ReaderDisplayToggle.toggles(
                 forModule: BundledModules.commentary,
-                store: store
+                store: store,
+                hasInterlinear: false
             ).isEmpty,
             "MHCC declares no Feature= and no GlobalOptionFilter, so it earns no rows."
         )
@@ -4258,12 +4286,15 @@ final class AppStateStoresTests: XCTestCase {
         // A nil module or a nil store yields nothing rather than crashing — the
         // old `guard let ... else { setSettingsMenu(nil) }` path.
         XCTAssertTrue(
-            ReaderDisplayToggle.toggles(forModule: nil, store: store).isEmpty
+            ReaderDisplayToggle.toggles(
+                forModule: nil, store: store, hasInterlinear: true
+            ).isEmpty
         )
         XCTAssertTrue(
             ReaderDisplayToggle.toggles(
                 forModule: BundledModules.bible,
-                store: nil
+                store: nil,
+                hasInterlinear: true
             ).isEmpty
         )
     }
@@ -4291,7 +4322,10 @@ final class AppStateStoresTests: XCTestCase {
             defaults: defaults
         )
 
-        XCTAssertEqual(chrome.displayToggles.count, 6)
+        // Interlinear last, and off until the reader turns it on.
+        XCTAssertEqual(chrome.displayToggles.count, 7)
+        XCTAssertEqual(chrome.displayToggleValues["interlinear"], false)
+        XCTAssertTrue(chrome.displayToggles.allSatisfy(chrome.isEnabled))
         XCTAssertEqual(chrome.displayToggleValues["strongs"], true)
         XCTAssertEqual(chrome.displayToggleValues["vpl"], false)
         XCTAssertEqual(chrome.strongsDisplay, .numbers)
@@ -4307,6 +4341,34 @@ final class AppStateStoresTests: XCTestCase {
             defaults: defaults
         )
         XCTAssertEqual(chrome.strongsDisplay, .words)
+
+        // With Interlinear on every verse has a row, so Verse Per Line has nothing
+        // to say: its row is disabled, still showing the value it has saved.
+        for saved in [false, true] {
+            defaults.psSet(saved, forPref: Defaults.vplPreference,
+                           module: BundledModules.bible)
+            defaults.psSet(true, forPref: Defaults.interlinearPreference,
+                           module: BundledModules.bible)
+            chrome.reloadDisplayToggles(
+                forModule: BundledModules.bible,
+                store: store,
+                defaults: defaults
+            )
+            XCTAssertEqual(chrome.displayToggleValues["interlinear"], true)
+            XCTAssertEqual(chrome.displayToggleValues["vpl"], saved)
+            XCTAssertEqual(
+                chrome.displayToggles.filter { !chrome.isEnabled($0) }.map(\.id), ["vpl"]
+            )
+        }
+
+        // Without the original words there is no row to turn on.
+        chrome.reloadDisplayToggles(
+            forModule: BundledModules.bible,
+            store: store,
+            interlinearStore: nil,
+            defaults: defaults
+        )
+        XCTAssertEqual(chrome.displayToggles.count, 6)
 
         // Switching to a module with no features empties both, which is what hides
         // the control.
@@ -5567,6 +5629,37 @@ final class AppStateStoresTests: XCTestCase {
                        "Re-anchoring the chapter being left moved its scroll view, "
                            + "and the landing was saved over the top of the next one.")
         XCTAssertEqual(standard.string(forKey: verseKey), "1")
+
+        // Nor does it follow its scroll view when that moves by itself, over rows
+        // laid out again: with a verse landing open or without, and with the
+        // original words, whose landing asks for its row at every new height.
+        for (landing, showsWords) in [(false, false), (true, false), (true, true)] {
+            let owing = ReaderPaneModel(mode: .bible)
+            owing.versePerLine = true
+            owing.document = chapter
+            if showsWords { owing.interlinear = InterlinearChapter(script: .hebrew, words: [:]) }
+            if landing {
+                owing.pendingRestore = .verse(20)
+                owing.applyPendingWork()
+                for _ in 0..<10 { await Task.yield() }
+            }
+            owing.scrollOffsetChanged(portrait(2700), from: owing.scrollSurface)
+            owing.topmostVerseChanged(20, from: owing.scrollSurface)
+            for _ in 0..<10 { await Task.yield() }
+            owing.deferRender(of: "Genesis 2", restore: .chapterStart)
+            let position = owing.scrollPosition
+            owing.scrollOffsetChanged(
+                ReaderScrollSample(offset: 3400, contentHeight: 5200, containerHeight: 675),
+                from: owing.scrollSurface
+            )
+            owing.topmostVerseChanged(23, from: owing.scrollSurface)
+            XCTAssertEqual(standard.string(forKey: scrollKey), "0")
+            XCTAssertEqual(standard.string(forKey: verseKey), "1",
+                           "The chapter being left saved its verse over the next one's.")
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(owing.scrollPosition, position,
+                           "A verse of the chapter being left was asked for again.")
+        }
     }
 
     /// A bookmark change draws the chapter again where it stands, and the verse
@@ -5871,6 +5964,155 @@ final class AppStateStoresTests: XCTestCase {
                            + "was asked for closed its landing.")
     }
 
+    /// The pane keeps the verse a landing came to rest on, whichever row was the
+    /// last to report.
+    ///
+    /// A row reports only when it becomes the topmost one, and a jump can take
+    /// a row off the page without its saying that it no longer is; back at the
+    /// top, it has nothing new to say. MEASURED (iOS 27.3): a link to Genesis
+    /// 1:1, parked at a launch from verse 16, rested at the top of the chapter
+    /// with verse 16 in the title and the position key, and the next display
+    /// toggle went there.
+    ///
+    /// Read from the pane and not from the key, which the host's own reader can
+    /// write while this one waits (see `sizeChange`).
+    ///
+    /// Fails with `settleLandingAfterReports()` doing nothing (the first two).
+    @MainActor
+    func testALandingKeepsItsVerseWhicheverRowReportsLast() async {
+        await withPositionKeysPutBack {
+            let chapter = ChapterDocument(verses: (1...36).map { ChapterVerse(number: $0) })
+            let makePane = { () -> ReaderPaneModel in
+                let pane = ReaderPaneModel(mode: .bible)
+                pane.versePerLine = true
+                pane.document = chapter
+                return pane
+            }
+            @MainActor func report(_ pane: ReaderPaneModel, at y: CGFloat, verse: Int?) {
+                pane.scrollOffsetChanged(
+                    ReaderScrollSample(offset: y, contentHeight: 6636, containerHeight: 675),
+                    from: pane.scrollSurface
+                )
+                if let verse { pane.topmostVerseChanged(verse, from: pane.scrollSurface) }
+            }
+            @MainActor func turns() async { for _ in 0..<10 { await Task.yield() } }
+
+            // The top of the chapter, by way of the place left: row 1 reported
+            // itself at the launch's first layout, and says nothing now.
+            let first = makePane()
+            first.scrollToVerse(1)
+            await turns()
+            report(first, at: 3604, verse: 16)
+            report(first, at: 0, verse: nil)
+            await turns()
+            XCTAssertEqual(first.currentShownVerse, 1,
+                           "At the top of the chapter the pane kept the verse it had left.")
+
+            // A row further down, with the last word its neighbour's.
+            let further = makePane()
+            further.scrollToVerse(16)
+            await turns()
+            report(further, at: 2700, verse: 16)
+            report(further, at: 2690, verse: 15)
+            await turns()
+            XCTAssertEqual(further.currentShownVerse, 16)
+
+            // The chapter ends before the row can reach the top: the row that is
+            // there is the reader's place, as before.
+            let pinned = makePane()
+            pinned.scrollToVerse(36)
+            await turns()
+            report(pinned, at: 5961, verse: 33)
+            await turns()
+            XCTAssertEqual(pinned.currentShownVerse, 33)
+
+            // A finger ends the landing, and its verse with it.
+            further.userBeganScrolling()
+            report(further, at: 2000, verse: 11)
+            await turns()
+            XCTAssertEqual(further.currentShownVerse, 11)
+        }
+    }
+
+    /// A scroll from outside the pane that has no phase and writes no position
+    /// closes a verse landing too: the reader is where it put them.
+    ///
+    /// Told by when it comes, since nothing else marks it. A landing's own steps
+    /// follow its request, all within `landingSettleTime`.
+    ///
+    /// Fails with `closeLandingIfMovedAway` doing nothing.
+    @MainActor
+    func testAScrollFromOutsideClosesAVerseLanding() async throws {
+        try await withPositionKeysPutBack {
+            let pane = ReaderPaneModel(mode: .bible)
+            pane.interlinear = InterlinearChapter(script: .hebrew, words: [:])
+            pane.document = ChapterDocument(
+                verses: (1...36).map { ChapterVerse(number: $0) }
+            )
+            @MainActor func report(_ y: CGFloat, _ height: CGFloat, verse: Int?) {
+                pane.scrollOffsetChanged(
+                    ReaderScrollSample(offset: y, contentHeight: height, containerHeight: 675),
+                    from: pane.scrollSurface
+                )
+                if let verse { pane.topmostVerseChanged(verse, from: pane.scrollSurface) }
+            }
+            @MainActor func turns() async { for _ in 0..<10 { await Task.yield() } }
+
+            pane.scrollToVerse(16)
+            await turns()
+            report(3576, 7376, verse: 15)
+            report(3628, 7376, verse: 16)
+            await turns()
+
+            // The rows laid out at another height, as late as it may be: still
+            // the landing, and the row is asked for again.
+            try await Task.sleep(for: ReaderPaneModel.landingSettleTime * 1.1)
+            // The stack goes looking for it by itself in the same pass, which is
+            // no scroll from outside.
+            let asked = pane.scrollPosition
+            report(3628, 8241, verse: nil)
+            report(511, 8241, verse: 3)
+            await turns()
+            XCTAssertNotEqual(pane.scrollPosition, asked)
+            XCTAssertEqual(targetRow(of: pane), 16,
+                           "The rows being measured again ended the landing.")
+            report(3628, 8241, verse: 16)
+            await turns()
+
+            try await Task.sleep(for: ReaderPaneModel.landingSettleTime * 1.1)
+            report(4328, 8241, verse: 18)
+            // The rows it came to are measured, which is not the landing's layout.
+            report(4328, 8900, verse: nil)
+            await turns()
+            XCTAssertNil(targetRow(of: pane),
+                         "The reader was pulled back to the verse a landing had named.")
+            XCTAssertTrue(pane.scrollPosition.isPositionedByUser)
+            XCTAssertEqual(pane.currentShownVerse, 18,
+                           "The landing's verse was saved over the one on screen.")
+        }
+    }
+
+    /// Runs a test that waits with the Bible's two position keys put back after
+    /// it. `withPreservedPanePositionKeys` takes a synchronous closure.
+    @MainActor
+    private func withPositionKeysPutBack(
+        _ body: @MainActor () async throws -> Void
+    ) async rethrows {
+        let standard = UserDefaults.standard
+        let keys = ["bibleScrollPosition", Defaults.bibleVersePosition]
+        let saved = keys.map { standard.string(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value {
+                    standard.set(value, forKey: key)
+                } else {
+                    standard.removeObject(forKey: key)
+                }
+            }
+        }
+        try await body()
+    }
+
     /// A verse scroll is asked for again once the new chapter's rows have
     /// reported, once.
     ///
@@ -5898,9 +6140,13 @@ final class AppStateStoresTests: XCTestCase {
     func testAVerseScrollIsAskedForAgainOnceTheNewChapterHasLaidOut() async {
         let standard = UserDefaults.standard
         let vplKey = standard.psModuleKey(Defaults.vplPreference, BundledModules.bible)
+        let interlinearKey = standard.psModuleKey(
+            Defaults.interlinearPreference, BundledModules.bible
+        )
         let keys = [Defaults.lastRef, Defaults.bibleVersePosition,
                     Defaults.commentaryVersePosition,
-                    "bibleScrollPosition", "commentaryScrollPosition", vplKey]
+                    "bibleScrollPosition", "commentaryScrollPosition", vplKey,
+                    interlinearKey]
         // By hand: `withPreservedReadingKeys` takes a synchronous closure.
         let saved = keys.map { standard.object(forKey: $0) }
         defer {
@@ -5918,6 +6164,8 @@ final class AppStateStoresTests: XCTestCase {
         }
         // Reading Genesis 1 at verse 20.
         standard.set(true, forKey: vplKey)
+        // With the original words shown the row is asked for at every new height.
+        standard.set(false, forKey: interlinearKey)
         standard.set("Genesis 1", forKey: Defaults.lastRef)
         standard.set("1", forKey: Defaults.bibleVersePosition)
         standard.set("1", forKey: Defaults.commentaryVersePosition)
@@ -6067,6 +6315,607 @@ final class AppStateStoresTests: XCTestCase {
         await hop()
         XCTAssertEqual(targetRow(of: commentary), 1)
         XCTAssertNil(commentary.scrollPosition.edge)
+    }
+
+    // MARK: Interlinear
+
+    /// The original words reach the pane beside the chapter, for the Bible only
+    /// and only with the row on, and the document is the one it always was.
+    ///
+    /// The document is what the parity tests compare with the engine's output, so
+    /// a word put on it would be a difference they report, or worse, do not.
+    @MainActor
+    func testInterlinearGivesTheBiblePaneTheChaptersWordsAndLeavesTheDocumentAlone() throws {
+        let standard = UserDefaults.standard
+        let module = BundledModules.bible
+        let interlinearKey = standard.psModuleKey(Defaults.interlinearPreference, module)
+        let vplKey = standard.psModuleKey(Defaults.vplPreference, module)
+        let morphKey = standard.psModuleKey(Defaults.morphPreference, module)
+        let keys = [Defaults.lastRef, Defaults.bibleVersePosition,
+                    Defaults.commentaryVersePosition, "bibleScrollPosition",
+                    "commentaryScrollPosition", interlinearKey, vplKey, morphKey]
+        let saved = keys.map { standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value {
+                    standard.set(value, forKey: key)
+                } else {
+                    standard.removeObject(forKey: key)
+                }
+            }
+        }
+        standard.set("Psalms 3", forKey: Defaults.lastRef)
+        standard.set("1", forKey: Defaults.bibleVersePosition)
+        standard.set(false, forKey: morphKey)
+        standard.set(true, forKey: vplKey)
+        standard.removeObject(forKey: interlinearKey)
+
+        let workspace = ReadingWorkspaceModel()
+        let bible = workspace.bible
+        let show = { (ref: String) in
+            workspace.displayChapter(ref, polling: .bible, restore: .verse)
+        }
+        show("Psalms 3")
+        XCTAssertNil(bible.interlinear, "Interlinear is on for a reader who never chose it.")
+        XCTAssertEqual(bible.rowLayout, .verses)
+        let plain = bible.document
+
+        // Verse Per Line has no say while it is on, either way.
+        standard.set(true, forKey: interlinearKey)
+        for versePerLine in [true, false] {
+            standard.set(versePerLine, forKey: vplKey)
+            show("Psalms 3")
+            XCTAssertEqual(bible.rowLayout, .interlinear)
+        }
+        let psalm = try XCTUnwrap(bible.interlinear)
+        XCTAssertEqual(psalm.script, .hebrew)
+        // The title is verse 0.
+        XCTAssertEqual(psalm.words.keys.sorted(), Array(0...8))
+        XCTAssertEqual(bible.document, plain, "The words were put on the document.")
+        XCTAssertFalse(bible.showsInterlinearParsing)
+
+        standard.set(true, forKey: morphKey)
+        show("John 3")
+        XCTAssertEqual(bible.interlinear?.script, .greek)
+        XCTAssertTrue(bible.showsInterlinearParsing, "The Morph row shows the parsing.")
+
+        workspace.commentary.render(ref: "John 3", restore: .none)
+        XCTAssertNil(workspace.commentary.interlinear)
+
+        // Off again, and with no chapter to show, nothing is left over.
+        bible.render(ref: nil, restore: .none)
+        XCTAssertNil(bible.interlinear)
+        show("John 3")
+        XCTAssertNotNil(bible.interlinear)
+        standard.set(false, forKey: interlinearKey)
+        show("John 3")
+        XCTAssertNil(bible.interlinear)
+        XCTAssertEqual(bible.rowLayout, .paragraphs,
+                       "Verse Per Line's own saved value did not come back.")
+    }
+
+    /// With the original words shown a verse is a row whatever Verse Per Line
+    /// says, so a scroll and a rotation go to the verse and not its paragraph,
+    /// and a relaunch goes to the verse saved and not to the offset.
+    ///
+    /// The offset counts rows the lazy stack has not laid out at an estimated
+    /// height, and these rows' heights are nothing alike. MEASURED (iOS 27.3)
+    /// with the offset restored: Psalms 119:105 came back on verse 151 on an
+    /// iPhone and 147 on an iPad, Numbers 7:84 on 35 and 42.
+    @MainActor
+    func testInterlinearRestoresGoToTheVerseAndNotTheOffset() async {
+        let standard = UserDefaults.standard
+        let scrollKey = "bibleScrollPosition"
+        let verseKey = Defaults.bibleVersePosition
+        // By hand: `withPreservedPanePositionKeys` takes a synchronous closure.
+        let previousScroll = standard.string(forKey: scrollKey)
+        let previousVerse = standard.string(forKey: verseKey)
+        defer {
+            if let previousScroll {
+                standard.set(previousScroll, forKey: scrollKey)
+            } else {
+                standard.removeObject(forKey: scrollKey)
+            }
+            if let previousVerse {
+                standard.set(previousVerse, forKey: verseKey)
+            } else {
+                standard.removeObject(forKey: verseKey)
+            }
+        }
+        let chapter = ChapterDocument(verses: (1...176).map { ChapterVerse(number: $0) })
+        let sample = { (y: CGFloat) in
+            ReaderScrollSample(offset: y, contentHeight: 75000, containerHeight: 675)
+        }
+        let makePane = { (showsWords: Bool) -> ReaderPaneModel in
+            let pane = ReaderPaneModel(mode: .bible)
+            pane.versePerLine = false
+            pane.document = chapter
+            if showsWords { pane.interlinear = InterlinearChapter(script: .hebrew, words: [:]) }
+            return pane
+        }
+
+        // A relaunch. The reader is laid out at the top before the scroll runs,
+        // and its bars settle, as at every launch.
+        standard.set("43000", forKey: scrollKey)
+        standard.set("105", forKey: verseKey)
+        let launched = makePane(true)
+        launched.pendingRestore = .offset(43000)
+        launched.applyPendingWork()
+        launched.scrollOffsetChanged(sample(0), from: launched.scrollSurface)
+        launched.topmostVerseChanged(1, from: launched.scrollSurface)
+        await sizeChange(launched, widthChanged: false)
+        XCTAssertEqual(targetRow(of: launched), 105,
+                       "A relaunch with the original words on did not go to the "
+                           + "verse that was being read.")
+        XCTAssertNil(launched.scrollPosition.y)
+
+        // Scrolled on from there, and turned.
+        launched.userBeganScrolling()
+        launched.scrollOffsetChanged(sample(44000), from: launched.scrollSurface)
+        launched.topmostVerseChanged(108, from: launched.scrollSurface)
+        await sizeChange(launched, widthChanged: true)
+        XCTAssertEqual(targetRow(of: launched), 108,
+                       "A rotation went to the first verse of the paragraph, or "
+                           + "replayed the old width's offset.")
+
+        // A bookmark redraws the chapter where it is, part-way into a verse. That
+        // is no relaunch, and going to the verse would move the page.
+        let reading = makePane(true)
+        reading.scrollOffsetChanged(sample(44000), from: reading.scrollSurface)
+        reading.topmostVerseChanged(108, from: reading.scrollSurface)
+        reading.pendingRestore = .offset(44000)
+        reading.applyPendingWork()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertNil(targetRow(of: reading), "A bookmark moved the page to the verse's top.")
+
+        // With no verse saved the offset is all there is, and without the words
+        // it is what a relaunch restores.
+        for showsWords in [true, false] {
+            standard.set("43000", forKey: scrollKey)
+            if showsWords {
+                standard.removeObject(forKey: verseKey)
+            } else {
+                standard.set("105", forKey: verseKey)
+            }
+            let pane = makePane(showsWords)
+            pane.pendingRestore = .offset(43000)
+            pane.applyPendingWork()
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertNil(targetRow(of: pane))
+            XCTAssertEqual(pane.scrollPosition.y, 43000)
+        }
+    }
+
+    /// With the original words shown, a verse landing is asked for again every
+    /// time the lazy stack changes its mind about the chapter's height, until a
+    /// finger moves the reader; without them once, as
+    /// `testAVerseScrollIsAskedForAgainOnceTheNewChapterHasLaidOut` pins.
+    @MainActor
+    func testInterlinearAsksForALandedVerseAgainWheneverTheRowsAreRemeasured() async {
+        let standard = UserDefaults.standard
+        let keys = [Defaults.bibleVersePosition, "bibleScrollPosition"]
+        let saved = keys.map { standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value {
+                    standard.set(value, forKey: key)
+                } else {
+                    standard.removeObject(forKey: key)
+                }
+            }
+        }
+        let hop = { for _ in 0..<10 { await Task.yield() } }
+        for showsWords in [true, false] {
+            let pane = ReaderPaneModel(mode: .bible)
+            pane.versePerLine = true
+            pane.document = ChapterDocument(verses: (1...31).map { ChapterVerse(number: $0) })
+            if showsWords { pane.interlinear = InterlinearChapter(script: .hebrew, words: [:]) }
+            let report = { (y: CGFloat, height: CGFloat) in
+                pane.scrollOffsetChanged(
+                    ReaderScrollSample(offset: y, contentHeight: height, containerHeight: 675),
+                    from: pane.scrollSurface
+                )
+            }
+            pane.pendingRestore = .verse(28)
+            pane.applyPendingWork()
+            await hop()
+            report(0, 11942)
+            await hop()
+            report(10490, 11942)
+            await hop()
+
+            // The first accessibility read of the page measures the rest of it.
+            for (offset, height) in [(5942, 13070), (13640, 15790)] as [(CGFloat, CGFloat)] {
+                let asked = pane.scrollPosition
+                report(offset, height)
+                await hop()
+                XCTAssertEqual(targetRow(of: pane), 28)
+                // Every `scrollTo` moves the position's own seed on.
+                XCTAssertEqual(pane.scrollPosition != asked, showsWords)
+            }
+
+            // A report at the same height is the scroll view on its way there.
+            var asked = pane.scrollPosition
+            report(13877, 15790)
+            await hop()
+            XCTAssertEqual(pane.scrollPosition, asked)
+
+            pane.userBeganScrolling()
+            asked = pane.scrollPosition
+            report(14000, 15900)
+            await hop()
+            XCTAssertEqual(pane.scrollPosition, asked,
+                           "The reader was pulled back to a verse it had scrolled away from.")
+
+            // A rotation lands on the verse being read, and with the words shown
+            // that is a landing like any other: asked for again when the rows are
+            // measured at the new width. Without them it is asked for once.
+            report(9000, 15900)
+            pane.topmostVerseChanged(20, from: pane.scrollSurface)
+            await sizeChange(pane, widthChanged: true)
+            XCTAssertEqual(targetRow(of: pane), 20)
+            asked = pane.scrollPosition
+            report(5000, 9900)
+            await hop()
+            XCTAssertEqual(targetRow(of: pane), 20)
+            XCTAssertEqual(pane.scrollPosition != asked, showsWords)
+        }
+    }
+
+    /// A bookmark added to the verse a link opened redraws the page where it is.
+    /// Nobody has moved the reader, so with the original words shown the verse
+    /// must still be asked for when the rows are measured again.
+    @MainActor
+    func testABookmarkLeavesAnInterlinearVersesLandingOpen() async {
+        let standard = UserDefaults.standard
+        let keys = [Defaults.bibleVersePosition, "bibleScrollPosition"]
+        let saved = keys.map { standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value {
+                    standard.set(value, forKey: key)
+                } else {
+                    standard.removeObject(forKey: key)
+                }
+            }
+        }
+        let hop = { for _ in 0..<10 { await Task.yield() } }
+        for scrolledOn in [false, true] {
+            let pane = ReaderPaneModel(mode: .bible)
+            pane.document = ChapterDocument(verses: (1...31).map { ChapterVerse(number: $0) })
+            pane.interlinear = InterlinearChapter(script: .hebrew, words: [:])
+            let report = { (y: CGFloat, height: CGFloat) in
+                pane.scrollOffsetChanged(
+                    ReaderScrollSample(offset: y, contentHeight: height, containerHeight: 675),
+                    from: pane.scrollSurface
+                )
+            }
+            pane.pendingRestore = .verse(28)
+            pane.applyPendingWork()
+            await hop()
+            report(10490, 11942)
+            pane.topmostVerseChanged(28, from: pane.scrollSurface)
+            await hop()
+            if scrolledOn {
+                pane.userBeganScrolling()
+                report(10600, 11942)
+            }
+
+            pane.pendingRestore = .offset(scrolledOn ? 10600 : 10490)
+            pane.applyPendingWork()
+            await hop()
+            let asked = pane.scrollPosition
+            report(5942, 13070)
+            await hop()
+            XCTAssertEqual(pane.scrollPosition != asked, !scrolledOn,
+                           scrolledOn ? "A verse the reader had scrolled from was asked for."
+                               : "The bookmark ended the verse's landing.")
+        }
+    }
+
+    /// The size slider redisplays the page at every step, each while the one
+    /// before it is still landing. A row passed on the way must not become the
+    /// place the next step goes to: one drag took John 3:16 to John 3:15.
+    @MainActor
+    func testAFontSizeDragKeepsTheVerseItStartedOn() {
+        withInterlinearOn { standard, workspace in
+            workspace.displayChapter("John 3", polling: .bible, restore: .none)
+            let pane = workspace.bible
+            // Where a finger left the reader.
+            pane.topmostVerseChanged(16, from: pane.scrollSurface)
+            for passed in [15, 14, 17] {
+                workspace.redisplayWithDefaults()
+                XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "16")
+                pane.topmostVerseChanged(passed, from: pane.scrollSurface)
+                XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "\(passed)")
+            }
+
+            // The reader has scrolled since: the size changes where they are now.
+            pane.userBeganScrolling()
+            pane.topmostVerseChanged(20, from: pane.scrollSurface)
+            workspace.redisplayWithDefaults()
+            XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "20")
+        }
+    }
+
+    /// With Verse Per Line off, turning Interlinear off to read the paragraph and
+    /// on again keeps the verse. The paragraph lands at its first verse, which is
+    /// then what the page reports.
+    @MainActor
+    func testADisplayChangeKeepsTheVerseItsLandingWasFor() {
+        withInterlinearOn { standard, workspace in
+            let pane = workspace.bible
+            for change in ["a row", "Strong's"] {
+                workspace.displayChapter("Genesis 1", polling: .bible, restore: .none)
+                pane.userBeganScrolling()
+                pane.topmostVerseChanged(17, from: pane.scrollSurface)
+                workspace.redisplay(pane: .bible, restore: .verse)
+                // The paragraph Genesis 1:17 is in begins at 14.
+                pane.topmostVerseChanged(14, from: pane.scrollSurface)
+                XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "14")
+                if change == "a row" {
+                    pane.chrome.onDisplayToggle?(ReaderDisplayToggle(
+                        id: "interlinear", titleKey: "PreferencesInterlinearTitle",
+                        preference: Defaults.interlinearPreference
+                    ))
+                } else {
+                    pane.chrome.onStrongsDisplayChange?(.numbers)
+                }
+                XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "17",
+                               "Changing \(change) went to the paragraph's first verse.")
+            }
+        }
+    }
+
+    /// `withSearchResultRoute` with Interlinear on, and every display setting a
+    /// test here changes put back.
+    @MainActor
+    private func withInterlinearOn(
+        _ body: (UserDefaults, ReadingWorkspaceModel) throws -> Void
+    ) rethrows {
+        try withSearchResultRoute { standard, workspace in
+            let keys = [
+                Defaults.interlinearPreference, Defaults.morphPreference,
+                Defaults.strongsPreference, Defaults.strongsUnderlinePreference,
+                Defaults.strongsInvisiblePreference,
+            ].map { standard.psModuleKey($0, BundledModules.bible) }
+            let saved = keys.map { standard.object(forKey: $0) }
+            defer {
+                for (key, value) in zip(keys, saved) {
+                    if let value {
+                        standard.set(value, forKey: key)
+                    } else {
+                        standard.removeObject(forKey: key)
+                    }
+                }
+            }
+            standard.set(true, forKey: keys[0])
+            standard.set(false, forKey: keys[1])
+            try body(standard, workspace)
+        }
+    }
+
+    /// With the original words shown, the Morph row's parsings stand under them
+    /// and not in the KJV line as well, where they would be the same thing twice
+    /// and part the sentence. The line is the one drawn with Morph off, its
+    /// Strong's links and a search's marks included.
+    @MainActor
+    func testInterlinearKeepsMorphTagsOutOfTheKJVLine() throws {
+        withInterlinearOn { standard, workspace in
+            let module = BundledModules.bible
+            let bible = workspace.bible
+            @MainActor func draw(morph: Bool, interlinear: Bool) -> ChapterDocument {
+                standard.set(morph, forKey: standard.psModuleKey(Defaults.morphPreference, module))
+                standard.set(interlinear,
+                             forKey: standard.psModuleKey(Defaults.interlinearPreference, module))
+                workspace.redisplay(pane: .bible, restore: .verse)
+                return bible.document
+            }
+            func morphTags(_ document: ChapterDocument) -> Int {
+                document.verses.flatMap(\.runs).filter {
+                    if case .morph = $0.link { return true }
+                    return false
+                }.count
+            }
+            // The links of Invisible, and the marks of a result for God.
+            StrongsDisplay.write(.invisible, forModule: module, defaults: standard)
+            bible.searchHighlightStrongs = PSSearchQuery.strongsTokens(fromUserInput: "G2316")
+
+            XCTAssertGreaterThan(morphTags(draw(morph: true, interlinear: false)), 0,
+                                 "John 3 shows no morph tags to take away.")
+            XCTAssertFalse(bible.document.verses.filter { !$0.strongsMarks.isEmpty }.isEmpty)
+            let plain = draw(morph: false, interlinear: false)
+            for morph in [true, false] {
+                XCTAssertEqual(draw(morph: morph, interlinear: true), plain)
+                XCTAssertEqual(bible.showsInterlinearParsing, morph)
+            }
+        }
+    }
+
+    /// The words of a verse in the Bible pane.
+    @MainActor
+    private func words(_ verse: Int, in workspace: ReadingWorkspaceModel,
+                       file: StaticString = #filePath, line: UInt = #line) throws -> [InterlinearWord] {
+        try XCTUnwrap(workspace.bible.interlinear?.words[verse], file: file, line: line)
+    }
+
+    /// A tapped word opens the popup on itself, over the entries of the numbers
+    /// it carries: one, several, or none.
+    @MainActor
+    func testATappedOriginalWordOpensItsPopupWithTheEntriesItHas() throws {
+        try withInterlinearOn { _, workspace in
+            let bible = workspace.bible
+            workspace.displayChapter("Genesis 1", polling: .bible, restore: .verse)
+
+            let created = try words(1, in: workspace)[1]
+            bible.openInterlinearWord(created)
+            var popup = try XCTUnwrap(workspace.studyPopup)
+            XCTAssertEqual(popup.word, TappedOriginalWord(word: created, script: .hebrew,
+                                                          chapterRef: "Genesis 1"))
+            XCTAssertEqual(popup.entries.map(\.reference), ["H1254"])
+            XCTAssertEqual(popup.content?.searchTerm, "H1254",
+                           "The entry does not offer Find all occurrences.")
+
+            // The search is of the KJV's tags, which leave out the commonest
+            // words. `et` is tagged in Genesis 1:1 and not in 1:7: a list of 18
+            // verses, this one not among them, is not all of its occurrences.
+            for (verse, term) in [(1, "H853"), (7, nil)] as [(Int, String?)] {
+                let object = try XCTUnwrap(
+                    try words(verse, in: workspace).first { $0.strongs == ["H0853"] }
+                )
+                bible.openInterlinearWord(object)
+                XCTAssertEqual(workspace.studyPopup?.content?.reference, "H853")
+                XCTAssertEqual(workspace.studyPopup?.content?.searchTerm, term, "Genesis 1:\(verse)")
+            }
+
+            // "to them" is in no lexicon. The word is still worth its popup.
+            let toThem = try words(28, in: workspace)[4]
+            XCTAssertEqual(toThem.strongs, [])
+            bible.openInterlinearWord(toThem)
+            popup = try XCTUnwrap(workspace.studyPopup)
+            XCTAssertEqual(popup.word?.word, toThem)
+            XCTAssertEqual(popup.entries, [])
+            XCTAssertNil(popup.content)
+            XCTAssertEqual(popup.initial, 0)
+
+            // So is one whose number the lexicon lacks. No word in the database is
+            // like that, so this one is made up.
+            bible.openInterlinearWord(InterlinearWord(
+                id: 0, verse: 1, original: "אֵת", transliteration: "et", gloss: "<obj.>",
+                strongs: ["H099999", "H0853"], parsing: nil
+            ))
+            popup = try XCTUnwrap(workspace.studyPopup)
+            XCTAssertEqual(popup.entries.map(\.reference), ["H853"])
+
+            // Two numbers, on the last, as for a KJV word.
+            workspace.displayChapter("Psalms 106", polling: .bible, restore: .verse)
+            let hallelujah = try words(1, in: workspace)[0]
+            bible.openInterlinearWord(hallelujah)
+            popup = try XCTUnwrap(workspace.studyPopup)
+            XCTAssertEqual(popup.entries.map(\.reference), ["H1984", "H3050"])
+            XCTAssertEqual(popup.initial, 1)
+
+            // A word of a Psalm's title belongs to no verse.
+            workspace.displayChapter("Psalms 3", polling: .bible, restore: .verse)
+            bible.openInterlinearWord(try words(0, in: workspace)[0])
+            XCTAssertEqual(workspace.studyPopup?.word?.word.verse, 0)
+            XCTAssertEqual(workspace.studyPopup?.word?.chapterRef, "Psalms 3")
+            // The KJV's tags for a title are its first verse's.
+            XCTAssertEqual(workspace.studyPopup?.content?.searchTerm, "H4210")
+
+            workspace.displayChapter("John 3", polling: .bible, restore: .verse)
+            bible.openInterlinearWord(try words(16, in: workspace)[4])
+            XCTAssertEqual(workspace.studyPopup?.word?.script, .greek)
+            XCTAssertEqual(workspace.studyPopup?.entries.map(\.reference), ["G2316"])
+            // The KJV's marker for this "not" is on no English word, and the
+            // search finds the verse by it all the same.
+            let not = try XCTUnwrap(try words(27, in: workspace).first { $0.strongs == ["G3756"] })
+            bible.openInterlinearWord(not)
+            XCTAssertEqual(workspace.studyPopup?.content?.searchTerm, "G3756")
+
+            // A KJV word's popup has no original word over it.
+            bible.handle(link: .strongsWord(numbers: ["G2316"]))
+            XCTAssertNil(workspace.studyPopup?.word)
+            workspace.studyPopup = nil
+        }
+    }
+
+    /// A tapped original word flashes as a tapped KJV word does, and one tap
+    /// flashes one word whichever line it was in.
+    @MainActor
+    func testATappedOriginalWordFlashesForTheSameTimeAsAKJVWord() async throws {
+        let pane = ReaderPaneModel(mode: .bible)
+        let word = { (id: Int) in
+            InterlinearWord(id: id, verse: 1, original: "אֵת", transliteration: "", gloss: "",
+                            strongs: [], parsing: nil)
+        }
+        pane.openInterlinearWord(word(3))
+        XCTAssertNil(pane.flashedInterlinearWord, "There are no words on this page to tap.")
+
+        pane.interlinear = InterlinearChapter(script: .hebrew, words: [1: [word(3), word(4)]])
+        let started = ContinuousClock.now
+        pane.openInterlinearWord(word(3))
+        XCTAssertEqual(pane.flashedInterlinearWord, 3)
+        let first = try XCTUnwrap(pane.strongsFlashTimer)
+        pane.openInterlinearWord(word(4))
+        await first.value
+        XCTAssertEqual(pane.flashedInterlinearWord, 4,
+                       "The first tap's timer ended the second tap's flash.")
+
+        pane.flashStrongsWord(7)
+        XCTAssertNil(pane.flashedInterlinearWord)
+        pane.openInterlinearWord(word(3))
+        XCTAssertNil(pane.flashedStrongsWord)
+
+        await pane.strongsFlashTimer?.value
+        XCTAssertNil(pane.flashedInterlinearWord, "The flash did not end.")
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - started,
+                                    ReaderPaneModel.strongsFlashDuration)
+    }
+
+    /// A Strong's result marks the original words that carry its number, for as
+    /// long as it marks the KJV's.
+    @MainActor
+    func testAStrongsResultMarksTheOriginalWordsWithItsNumber() throws {
+        withInterlinearOn { _, workspace in
+            @MainActor func marked() -> [String] {
+                let numbers = workspace.bible.searchHighlightStrongs
+                return (workspace.bible.interlinear?.words[4] ?? [])
+                    .filter { InterlinearText.isMarked($0, forSearch: numbers) }
+                    .map(\.transliteration)
+            }
+            // As typed: the words carry the number with its leading zero.
+            workspace.openSearchResult(
+                "Psalms 10:4", module: BundledModules.bible, terms: [],
+                strongsNumbers: PSSearchQuery.strongsTokens(fromUserInput: "H430"), mode: .bible
+            )
+            workspace.redisplay(pane: .bible, restore: .verse)
+            XCTAssertEqual(marked(), ["elohim"])
+
+            // The same ways out as the KJV's marks: another chapter, or a result
+            // of another kind in the same one.
+            workspace.openSearchResult(
+                "Psalms 10:4", module: BundledModules.bible, terms: ["God"],
+                strongsNumbers: [], mode: .bible
+            )
+            XCTAssertEqual(marked(), [])
+            workspace.highlightSearchTerms(
+                [], strongsNumbers: PSSearchQuery.strongsTokens(fromUserInput: "H430"), mode: .bible
+            )
+            XCTAssertEqual(marked(), ["elohim"])
+            workspace.nextChapter()
+            XCTAssertEqual(workspace.bible.searchHighlightStrongs, [])
+            XCTAssertEqual(marked(), [])
+        }
+    }
+
+    /// Copy Hebrew and Copy Greek are offered while the words are shown, and copy
+    /// the verse the menu was opened on.
+    @MainActor
+    func testTheVerseMenuCopiesTheOriginalOnlyWhileItIsShown() throws {
+        try withInterlinearOn { standard, workspace in
+            workspace.displayChapter("Genesis 1", polling: .bible, restore: .verse)
+            let menu = VerseMenuTarget(verse: 1, chapterRef: "Genesis 1")
+            let hebrew = try XCTUnwrap(workspace.originalText(for: menu))
+            XCTAssertEqual(hebrew.script, .hebrew)
+            XCTAssertEqual(
+                hebrew.text,
+                "בְּרֵאשִׁ֖ית בָּרָ֣א אֱלֹהִ֑ים אֵ֥ת הַשָּׁמַ֖יִם וְאֵ֥ת הָאָֽרֶץ׃\nGenesis 1:1"
+            )
+
+            workspace.displayChapter("John 11", polling: .bible, restore: .verse)
+            let greek = try XCTUnwrap(
+                workspace.originalText(for: VerseMenuTarget(verse: 35, chapterRef: "John 11"))
+            )
+            XCTAssertEqual(greek.script, .greek)
+            XCTAssertEqual(greek.text, "ἐδάκρυσεν ὁ Ἰησοῦς.\nJohn 11:35")
+
+            standard.set(false, forKey: standard.psModuleKey(
+                Defaults.interlinearPreference, BundledModules.bible
+            ))
+            workspace.redisplay(pane: .bible, restore: .verse)
+            XCTAssertNil(workspace.originalText(for: VerseMenuTarget(verse: 35, chapterRef: "John 11")))
+        }
     }
 
     // MARK: Paging
@@ -6750,7 +7599,7 @@ final class AppStateStoresTests: XCTestCase {
     /// text search's terms do, and end by the same ways out.
     @MainActor
     func testAStrongsResultMarksTheWordsItsNumberTagsInTheChapterItOpens() throws {
-        try withSearchResultRoute { standard, workspace in
+        withSearchResultRoute { standard, workspace in
             let numbers = PSSearchQuery.strongsTokens(fromUserInput: "H430")
             // A text result's terms showing in the commentary, ended by the open.
             workspace.highlightSearchTerms(["grace"], mode: .commentary)
@@ -6843,7 +7692,7 @@ final class AppStateStoresTests: XCTestCase {
     /// turns the host's reader from the default to Off.
     @MainActor
     func testUnderlinedWordsHideTheNumbersAndLinkTheWords() throws {
-        try withSearchResultRoute { standard, workspace in
+        withSearchResultRoute { standard, workspace in
             let module = BundledModules.bible
             let keys = [Defaults.strongsPreference, Defaults.strongsUnderlinePreference,
                         Defaults.strongsInvisiblePreference]
@@ -6939,14 +7788,14 @@ final class AppStateStoresTests: XCTestCase {
             let popup = try XCTUnwrap(workspace.studyPopup)
             XCTAssertEqual(popup.entries.map(\.reference), ["H853", "H1254"])
             XCTAssertEqual(popup.initial, 1)
-            XCTAssertEqual(popup.content.reference, "H1254")
+            XCTAssertEqual(popup.content?.reference, "H1254")
             XCTAssertTrue(popup.entries.allSatisfy(\.isStrongsEntry))
 
             // One number is one entry, the popup a marker opens.
             workspace.studyPopup = nil
             workspace.bible.handle(link: .strongsWord(numbers: ["G2316"]))
             XCTAssertEqual(workspace.studyPopup?.entries.map(\.reference), ["G2316"])
-            XCTAssertEqual(workspace.studyPopup?.content.reference, "G2316")
+            XCTAssertEqual(workspace.studyPopup?.content?.reference, "G2316")
             workspace.studyPopup = nil
         }
     }
