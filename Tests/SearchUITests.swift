@@ -172,6 +172,50 @@ final class SearchUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(copyVerse.waitForNonExistence(timeout: 5))
     }
 
+    /// Focusing the search field selects the query, so what is typed next
+    /// replaces it: by a tap on the Search tab, already selected, and by a tap on
+    /// the field. A tap in the focused field past the end of the text puts the
+    /// caret there, to add to the query.
+    ///
+    /// Judged by typing. The selection itself is not in the hierarchy.
+    @MainActor
+    func testFocusingTheSearchFieldSelectsTheQuery() throws {
+        let field = search(for: "mercy and truth")
+        /// Return searches and puts the keyboard away, which covers an iPhone's
+        /// tab bar.
+        func submit() {
+            app.typeText("\n")
+            XCTAssertTrue(waitForKeyboardFocus(field, false),
+                          "Return left the search field focused.")
+            XCTAssertTrue(waitForKeyboard(onScreen: false))
+        }
+        func tapTheFirstWord() {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+            XCTAssertTrue(waitForKeyboardFocus(field, true),
+                          "The search field did not take the keyboard focus.")
+        }
+
+        submit()
+        app.tabBars.buttons["Search"].tap()
+        XCTAssertTrue(waitForKeyboardFocus(field, true),
+                      "Reselecting the Search workspace did not focus the search field.")
+        app.typeText("light and darkness")
+        XCTAssertEqual(field.value as? String, "light and darkness",
+                       "Reselecting the Search workspace did not select the query.")
+
+        submit()
+        tapTheFirstWord()
+        app.typeText("bread and wine")
+        XCTAssertEqual(field.value as? String, "bread and wine",
+                       "A tap on the search field did not select the query.")
+
+        // Clear of the text, and of the button that clears the field.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        app.typeText(" and")
+        XCTAssertEqual(field.value as? String, "bread and wine and",
+                       "A tap past the end of the query did not put the caret there.")
+    }
+
     /// Scrolling the search results puts the software keyboard away, and
     /// reselecting the Search tab brings it back.
     ///

@@ -7,7 +7,7 @@ Guidance for AI coding agents working in this repository.
 SimpleScripture is a GPL'd iOS Bible-study app, forked from PocketSword at `bitbucket.org/niccarter/pocketsword`. It ships CrossWire SWORD module *content* baked into a bundled SQLite store; there is no SWORD engine, C++ or Objective-C at runtime.
 
 - **Pure Swift.** `Classes/` is Swift files plus one header, `globals.h` (enums + constants, imported by both bridging headers). No vendored code, no CocoaPods/SPM.
-- **SwiftUI UI.** `@main SimpleScriptureApp` with a four-workspace `TabView` (Read / Search / Library / Settings). No XIBs; only `LaunchScreen.storyboard`. No WebKit: the reader is a native `ScrollView` + `LazyVStack` over `AttributedString`. UIKit survives only as leaf values, a first-responder query (`ReaderTextSelection`) and a `@UIApplicationDelegateAdaptor` for `BGTaskScheduler` registration and the orientation hook.
+- **SwiftUI UI.** `@main SimpleScriptureApp` with a four-workspace `TabView` (Read / Search / Library / Settings). No XIBs; only `LaunchScreen.storyboard`. No WebKit: the reader is a native `ScrollView` + `LazyVStack` over `AttributedString`. UIKit survives only as leaf values, a first-responder query (`ReaderTextSelection`, `SearchView.selectQuery`) and a `@UIApplicationDelegateAdaptor` for `BGTaskScheduler` registration and the orientation hook.
 - Old implementations (SWORD engine, Obj-C++ bridge, `tools/swordbake`, WebView reader) are in git history at `fa09511^`. Do not resurrect them.
 
 ## Build / run
@@ -27,7 +27,7 @@ Two bundles:
 
 - **`SimpleScriptureTests`** (app-hosted, `@testable import SimpleScripture`), sources in `Classes/*Tests.swift`. Expected result: **0 failures, 3 skipped** (272 tests, counted 2026-12-26). The 3 skips are env-gated: two `PSREF_EXHAUSTIVE` tests and `PSDOC_EXHAUSTIVE`'s `testNativeDocumentMatchesHTMLForEveryChapter` (all 1,189 chapters × 2 modules × 2 option endpoints, ~30 s — run it when touching either chapter emitter). The same switch widens `testTheReadersWordsAreTheWordsTheSearchMatched` (~8 s in all), `testTheReaderMarksTheWordsAStrongsNumberTags` (~21 s), `testEveryTaggedWordLinksToTheNumbersItsMarkerCarries` (~23 s) and `testAStrongsRowMarksWhatItsChapterMarks` (~20 s, measured 2026-11-21) from the sample chapters to every KJV chapter; none skips.
   - **The host app's own reader runs beside the tests, on the same `UserDefaults.standard`.** It saves the four reader position keys on main-actor turns of its own, so an `async` test that awaits between a write to one of those keys and the assertion on it can read the host's value (measured 2026-11-11, iOS 27.2: a reader test failed once in five class runs reading `"1144"` / `"9"`, which nothing in it writes; with a redisplay posted on the shared notification centre and the await held open, the host saved over the keys 5 runs in 5). It is rare unprovoked — a watch on the keys saw no host save inside an await in 6 seeded runs — which is what makes it look like a flake. In a reader test that awaits, read a position key on the turn it is written: assert before the `await`, or write the key again after it, immediately before the synchronous call whose effect on the key is being checked (`sizeChange`'s doc comment in `AppStateStoresTests` has the rule). `lastRef` is not at risk: the host rewrites it only with the value it has just read.
-- **`SimpleScriptureUITests`**: 41 XCUITests over the four workspaces, in seven classes, one per part of the app and each in a file of its own under `Tests/`: `ReaderChromeUITests`, `ChapterPagingUITests`, `ChapterHeadingUITests`, `ReaderPositionUITests`, `StudyPopupUITests`, `SearchUITests`, `LibraryAndSettingsUITests`. They subclass `SimpleScriptureUITestCase` (`Tests/SimpleScriptureUITests.swift`), which holds the launch (`setUpWithError`) and the helpers more than one class uses, and no tests; a helper that one class uses is private to it. A new test goes in the class for its part of the app, and one that searches in `SearchUITests` (below). A new file has to be added to the target by hand (see Build / run). Its Target Application is `SimpleScripture`. iPhone-only: `selectWorkspace` matches `app.tabBars`, which an iPad does not have, so the 20 tests that change workspace fail there at "Missing workspace …" for whichever tab they tap first; of the other 21, 17 have not been run on an iPad, and of the four that select text (measured 2026-12-26, iPad Pro 11-inch (M5), iOS 27.3) three pass there and `testSearchingForAWordSelectedInTheReader` fails, because `selectChapter` cannot scroll the iPad's tile picker. Expected result on a headless simulator: **0 failures, 1 skipped** where it draws no software keyboard, **0 skipped** where it does (`testScrollingSearchResultsDismissesTheKeyboard`, below).
+- **`SimpleScriptureUITests`**: 42 XCUITests over the four workspaces, in seven classes, one per part of the app and each in a file of its own under `Tests/`: `ReaderChromeUITests`, `ChapterPagingUITests`, `ChapterHeadingUITests`, `ReaderPositionUITests`, `StudyPopupUITests`, `SearchUITests`, `LibraryAndSettingsUITests`. They subclass `SimpleScriptureUITestCase` (`Tests/SimpleScriptureUITests.swift`), which holds the launch (`setUpWithError`) and the helpers more than one class uses, and no tests; a helper that one class uses is private to it. A new test goes in the class for its part of the app, and one that searches in `SearchUITests` (below). A new file has to be added to the target by hand (see Build / run). Its Target Application is `SimpleScripture`. iPhone-only: `selectWorkspace` matches `app.tabBars`, which an iPad does not have, so the 21 tests that change workspace fail there at "Missing workspace …" for whichever tab they tap first; of the other 21, 17 have not been run on an iPad, and of the four that select text (measured 2026-12-26, iPad Pro 11-inch (M5), iOS 27.3) three pass there and `testSearchingForAWordSelectedInTheReader` fails, because `selectChapter` cannot scroll the iPad's tile picker. Expected result on a headless simulator: **0 failures, 1 skipped** where it draws no software keyboard, **0 skipped** where it does (`testScrollingSearchResultsDismissesTheKeyboard`, below).
   - **Parallel testing hands each simulator clone whole classes, never single tests**, which is why the suite is split. Both shared schemes mark both bundles `parallelizable`, so Xcode and `xcodebuild` run them on clones by default. A clone is a fresh install and runs the classes it is given one after another, so a test can find what an earlier class on its clone left behind and cannot know which class that was. The search tests share `SearchUITests` so the index is built on one clone, not several. Measured 2026-11-17 (iOS 27.2, iPhone 18 Pro, an 18-core Mac), every run 0 failures and 1 skipped, with no clone failing to launch the app:
     - One class, before the split: 1,126.8 s (18.8 min), on one clone.
     - Seven classes at Xcode's own worker count, 5 clones: 416.8 s and 476.5 s. Two clones run two classes each, and which classes pair up changes from run to run: the slow run put `ChapterPagingUITests`, the longest class (about 245 s), after `ReaderPositionUITests` on one clone.
@@ -243,7 +243,8 @@ on every one before; with none drawn the scroll leaves the field focused (measur
 see Tests). Leaving the Search workspace takes the focus
 out of the field either way (see Workspaces — the order there is load-bearing);
 reselecting the Search tab focuses the existing search field (through the tab bar's
-binding, `AppSession.tabBarSelection`, like Read's reselect). Preserve the query,
+binding, `AppSession.tabBarSelection`, like Read's reselect) and selects the query
+in it (below). Preserve the query,
 results, module and persisted options during these
 interactions. "Find all occurrences" (`SearchModel.startStrongsQuery`) is the
 deliberate exception: it moves Search to the module that carries Strong's numbers
@@ -253,6 +254,28 @@ Left on the module Search was last on (sticky for the launch, not saved) or on t
 saved scope, a number with thousands of occurrences reads "No Results" — or, under
 a saved Book scope, silently lists one book's share. Pinned by `testStrongsQueryMovesSearchToTheModuleThatCarriesStrongs`
 and `testStrongsQuerySearchesTheWholeBibleWhateverScopeWasSaved`.
+
+**Focusing the search field selects the whole query**, by a tap on the Search tab or
+on the field, so typing replaces it (`SearchView.selectQuery`; pinned by the XCUITest
+`testFocusingTheSearchFieldSelectsTheQuery`). Measured 2026-12-26 (iOS 27.3, iPhone
+18 Pro and iPad Pro 11-inch (M5)):
+
+- **Don't use SwiftUI's `searchSelection(_:)` for it.** The binding holds indices into
+  the query, and the query is also replaced from outside the field (`startTextQuery`,
+  `startStrongsQuery`, `restore`). SwiftUI applied the old indices to the new text and
+  trapped: a 39-character query, then Search on a word selected in the reader, crashed
+  in `UISearchTextField.textOnlySelectedRange`. Written as the field takes focus, which
+  is Apple's own sample, it also selected nothing on a reselect.
+- With the query selected, a tap inside it opens the edit menu and leaves the
+  selection, which is iOS's own doing. A tap past its end puts the caret there.
+- Coming back from the Home Screen with the field focused selects nothing: a
+  half-typed query is carried on with.
+- **`keepsTabBarWhileSearching()` goes on every `.searchable`** (Search and the
+  dictionary). An iPad's tab bar is in the navigation bar's row, which a search hides
+  from the first tap on the field and does not bring back when the keyboard goes: no
+  tab to leave by, no Search tab to tap, and in the dictionary no section picker or
+  module menu. No test covers it, because the UI suite is iPhone-only. Not checked in
+  a narrow iPad window.
 
 Each of these fails **silently** if "simplified":
 

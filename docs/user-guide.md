@@ -54,6 +54,10 @@ Enter words or a phrase. Search options let you match all words, any word or
 an exact phrase, and narrow the search to the Old Testament, New Testament or
 whole text. Strong's searching is available for the KJV.
 
+To start another search, tap the Search tab again or tap the search field. The
+text in it is selected, so what you type replaces it. To add to it instead, tap
+again past its end.
+
 Open a result to read it in context. The result's copy action copies the
 reference and passage text.
 

@@ -1086,7 +1086,7 @@ enum ReaderTextSelection {
     }
 }
 
-private extension UIResponder {
+extension UIResponder {
     private static weak var reportedFirstResponder: UIResponder?
 
     /// An action sent to no target goes to the first responder.
@@ -1097,7 +1097,7 @@ private extension UIResponder {
         return reportedFirstResponder
     }
 
-    @objc func reportAsFirstResponder() {
+    @objc private func reportAsFirstResponder() {
         Self.reportedFirstResponder = self
     }
 }

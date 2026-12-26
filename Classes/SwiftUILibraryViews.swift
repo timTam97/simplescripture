@@ -36,6 +36,7 @@ struct DictionaryView: View {
                     placement: .navigationBarDrawer(displayMode: .always),
                     prompt: Text("DictionarySearchPlaceholderText")
                 )
+                .keepsTabBarWhileSearching()
                 .toolbar {
                     ToolbarItem(placement: .principal) {
                         LibrarySectionPicker(section: $section)
