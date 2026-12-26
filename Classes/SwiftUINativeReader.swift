@@ -110,6 +110,12 @@ enum ChapterTextRenderer {
         }
     }
 
+    /// What a verse's number label reads. `verseLabel` draws it, and
+    /// `ReaderPaneModel.selectedWords` steps over it.
+    static func verseLabelText(_ number: Int) -> String {
+        "\(number)\u{202F}"
+    }
+
     /// The verse number as a superscript label (75% size, semibold, body colour).
     ///
     /// `tappable` carries the verse-menu link. It is false on a commentary:
@@ -128,7 +134,7 @@ enum ChapterTextRenderer {
         // width exactly but still stranded 2. U+202F is the wider gap: 3.0 pt
         // against 1.25 pt at the default size, both from a fallback font (Georgia
         // has neither glyph).
-        var label = AttributedString("\(number)\u{202F}")
+        var label = AttributedString(verseLabelText(number))
         // 0.75 and SEMIBOLD (not 0.7 regular): at 12pt in flowing prose, colour
         // alone does not distinguish a verse number from a grey Strong's marker, and
         // the chapter reads as one run of superscripts. Weight separates them
@@ -183,6 +189,39 @@ enum ChapterTextRenderer {
         jacket(verse.strongsMarks, in: &out)
         flashStrongsWord(flash, among: verse.strongsWords, in: &out)
         return out
+    }
+
+    /// A verse on a row of its own: its number, a space and its text. The intro
+    /// has no number.
+    static func labelledVerse(_ verse: ChapterVerse, style: Style, tappable: Bool,
+                              flashing flash: Int? = nil) -> AttributedString {
+        var out = AttributedString()
+        if !verse.isIntro {
+            out += verseLabel(verse.number, style: style, tappable: tappable)
+            out += AttributedString(" ")
+        }
+        out += text(for: verse, style: style, flashing: flash)
+        return out
+    }
+
+    /// The words of `runs` inside `selection`, with the Strong's, morph and
+    /// footnote markers left out. `start` is where the runs begin in the text
+    /// that was selected from; both are counted in unicode scalars, as
+    /// `searchableWords(of:)` counts them.
+    static func words(of runs: [InlineRun], startingAt start: Int,
+                      in selection: Range<Int>) -> String {
+        var words = String.UnicodeScalarView()
+        var offset = start
+        for run in runs {
+            let scalars = run.text.unicodeScalars
+            let span = offset..<(offset + scalars.count)
+            offset = span.upperBound
+            let selected = span.clamped(to: selection)
+            guard !run.isMarker, !selected.isEmpty else { continue }
+            words.append(contentsOf: scalars.dropFirst(selected.lowerBound - span.lowerBound)
+                .prefix(selected.count))
+        }
+        return String(words)
     }
 
     /// A flowing paragraph's verses, one piece per verse: its number, its text, and
@@ -1001,14 +1040,14 @@ private extension View {
     }
 }
 
-/// Whether a tap belongs to the text selection on screen.
-///
-/// A tap in the text that holds a selection is how a reader puts the selection
-/// away, or brings its menu back. Without this check the same tap also opened
-/// the dictionary entry of the word nearest to it.
+/// The text selection on screen, and whether a tap belongs to it.
 ///
 /// SwiftUI does not report a selectable `Text`'s selection, but UIKit does: the
-/// view that draws it is the first responder and a `UITextInput`. MEASURED (iOS
+/// view that draws it is the first responder and a `UITextInput`.
+///
+/// A tap in the text that holds a selection is how a reader puts the selection
+/// away, or brings its menu back. Without the check in `takesTap(at:)` the same
+/// tap also opened the dictionary entry of the word nearest to it. MEASURED (iOS
 /// 27.3):
 ///
 /// - **Ask as the tap ends, not a turn later.** The selection was still there at
@@ -1026,6 +1065,24 @@ enum ReaderTextSelection {
               let selection = (view as? any UITextInput)?.selectedTextRange,
               !selection.isEmpty else { return false }
         return view.window?.hitTest(point, with: nil) === view
+    }
+
+    /// The whole text the selection is in, and the part of it selected, in
+    /// unicode scalars. Nil with nothing selected.
+    ///
+    /// Counted from the text itself, not with `offset(from:to:)`: what unit that
+    /// answers in is the view's own affair.
+    static var current: (text: String, range: Range<Int>)? {
+        guard let input = UIResponder.currentFirstResponder as? any UITextInput,
+              let selection = input.selectedTextRange, !selection.isEmpty,
+              let selected = input.text(in: selection),
+              let whole = input.textRange(from: input.beginningOfDocument,
+                                          to: input.endOfDocument),
+              let text = input.text(in: whole),
+              let before = input.textRange(from: input.beginningOfDocument,
+                                           to: selection.start) else { return nil }
+        let start = (input.text(in: before) ?? "").unicodeScalars.count
+        return (text, start..<(start + selected.unicodeScalars.count))
     }
 }
 
@@ -1326,27 +1383,16 @@ private struct VerseRow: View {
             // line, and the padding below it.
             if !verse.isIntro || verse.hasVisibleText {
                 let linksWords = !verse.strongsWords.isEmpty
+                let labelled = ChapterTextRenderer.labelledVerse(
+                    verse, style: style, tappable: pane.mode == .bible,
+                    flashing: pane.flashedStrongsWord
+                )
                 ChapterRunsText(text: ChapterTextRenderer.wordTapText(labelled, linksWords: linksWords),
                                 pane: pane, style: style, linksWords: linksWords)
                     .padding(.bottom, style.fontSize * 0.35)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var labelled: AttributedString {
-        var out = AttributedString()
-        if !verse.isIntro {
-            out += ChapterTextRenderer.verseLabel(
-                verse.number,
-                style: style,
-                tappable: pane.mode == .bible
-            )
-            out += AttributedString(" ")
-        }
-        out += ChapterTextRenderer.text(for: verse, style: style,
-                                        flashing: pane.flashedStrongsWord)
-        return out
     }
 }
 

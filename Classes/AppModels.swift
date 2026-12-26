@@ -750,6 +750,10 @@ final class SearchModel {
     @ObservationIgnored private var queryGeneration: UInt = 0
     @ObservationIgnored private var isApplyingInternalInputs = false
     @ObservationIgnored private var currentBookName: String?
+    /// The module a query started from the reader is for, while another module's
+    /// index is being built (`startTextQuery`). Taken up when that build ends,
+    /// however it ends.
+    @ObservationIgnored private var moduleAfterBuild: SearchModuleChoice?
     /// Announced when a search settles on a new result set, or clears it.
     ///
     /// **Deliberately unwired in production.** The Search workspace is persistent
@@ -851,6 +855,7 @@ final class SearchModel {
     func startStrongsQuery(_ term: String, currentBookName: String?) {
         let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        moduleAfterBuild = nil
 
         // Only a module that carries Strong's numbers can answer the lookup, and
         // Search may be on one that does not. Its module is sticky for the launch:
@@ -900,6 +905,39 @@ final class SearchModel {
         // Re-check freshness: the index may have been built (or dropped) since the
         // last time this model looked, and `scheduleSearch` refuses to run unless
         // the coordinator says `.ready`.
+        indexCoordinator.refresh(module: module)
+        scheduleSearch(immediate: true)
+    }
+
+    /// Runs a plain-text query from outside the search UI: the reader's "Search"
+    /// for selected text. `input` is searched as if it had been typed.
+    ///
+    /// Sets what `startStrongsQuery` sets, for the same reasons: the module, here
+    /// the one the text was selected in; Strong's mode, off; and the scope, all of
+    /// the module, moved on screen and not saved. The match type and Fuzzy stay
+    /// the user's. A phrase brings its own quotes (`PSSearchQuery.input`).
+    ///
+    /// The module cannot change under a running index build, so a query for
+    /// another module waits for the build to end (`moduleAfterBuild`). Before
+    /// `configure(...)` there is no module to change: `configure` takes the
+    /// reader's pane, which is the one the text came from.
+    func startTextQuery(_ input: String, module requested: String?) {
+        moduleAfterBuild = nil
+        if module != nil, module != requested,
+           let choice = modules.first(where: { $0.id == requested }) {
+            if indexCoordinator.isOperationActive {
+                moduleAfterBuild = choice
+            } else {
+                applyModule(choice, clearExistingResults: true)
+            }
+        }
+
+        withInternalInputMutation {
+            query = input
+            strongsSearch = false
+            range = .AllRange
+        }
+        updateBookName(currentBookName)
         indexCoordinator.refresh(module: module)
         scheduleSearch(immediate: true)
     }
@@ -1000,6 +1038,12 @@ final class SearchModel {
             self.indexBuildFinished(module)
             guard self.module == module else {
                 self.indexCoordinator.refresh(module: self.module)
+                return
+            }
+            if let next = self.moduleAfterBuild {
+                self.moduleAfterBuild = nil
+                self.applyModule(next, clearExistingResults: true)
+                self.scheduleSearch(immediate: true)
                 return
             }
             if success {

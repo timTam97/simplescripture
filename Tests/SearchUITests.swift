@@ -256,6 +256,110 @@ final class SearchUITests: SimpleScriptureUITestCase {
         )
     }
 
+    /// Search in the edit menu of a word selected in the reader (issue #11):
+    /// it searches the whole Bible for the word, and does it again for the next
+    /// word selected.
+    ///
+    /// "neighbour" is in 122 verses of the KJV, 16 of them in the New Testament,
+    /// which is the scope saved here.
+    @MainActor
+    func testSearchingForAWordSelectedInTheReader() throws {
+        relaunch(versePerLine: true, strongs: "strongsInvisiblePreference_KJV",
+                 arguments: ["-DefaultsLastSearchRange", "2"])
+        selectChapter(13, verse: 10, ofBook: "Rom", named: "Romans")
+
+        searchForSelection(pressing: strongsWordLink("pslink://strongsword/G4139"))
+        buildTheIndexIfAsked()
+        XCTAssertTrue(app.staticTexts["122 Results"].waitForExistence(timeout: 15),
+                      "The search for the selected word did not list its 122 verses.")
+        let field = app.searchFields["Search"]
+        XCTAssertEqual(field.value as? String, "neighbour")
+
+        // Exodus 3:22, "But every woman shall borrow of her neighbour".
+        let result = app.buttons["search.result.Exodus 3:22"]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        searchForSelection(pressing: strongsWordLink("pslink://strongsword/H07592"))
+        XCTAssertTrue(app.buttons["search.result.Exodus 3:22"].waitForExistence(timeout: 15))
+        XCTAssertEqual(field.value as? String, "borrow")
+        XCTAssertFalse(app.staticTexts["122 Results"].exists,
+                       "The second selection did not replace the first one's results.")
+    }
+
+    /// A phrase selected with the Strong's numbers showing is searched for
+    /// without them, and words of several verses offer no Search: the index
+    /// has a row per verse. Opens nothing by the tab bar, so it runs on an iPad.
+    @MainActor
+    func testSearchingForAPhraseSelectedAmongMarkers() throws {
+        relaunch(versePerLine: false, strongs: nil, arguments: [
+            "-lastRef", "Genesis 1", "-bibleScrollPosition", "0", "-bibleVersePosition", "1",
+        ])
+        /// Selects from "beginning" to the first `marker`, which follows its
+        /// word.
+        func select(to marker: String) {
+            let beginning = app.links["pslink://strongs/Hebrew/07225"].firstMatch
+            XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: -30, dy: 0))
+                .press(
+                    forDuration: 1,
+                    thenDragTo: app.links["pslink://strongs/Hebrew/\(marker)"].firstMatch
+                        .coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)),
+                    withVelocity: .slow, thenHoldForDuration: 0.5
+                )
+            XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5),
+                          "The drag selected nothing.")
+        }
+
+        // "And God said<0559>": verse 3.
+        select(to: "0559")
+        XCTAssertFalse(app.menuItems["Search"].exists,
+                       "Search was offered for words of three verses.")
+
+        // Again from the start. A drag that begins in a selection moves it.
+        app.terminate()
+        app.launch()
+        select(to: "0430")
+        let search = app.menuItems["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        buildTheIndexIfAsked()
+        let result = app.buttons["search.result.Genesis 1:1"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.searchFields["Search"].value as? String, "\"beginning God\"")
+    }
+
+    /// The commentary is searched for a word selected in the commentary. Its
+    /// index is one no other test builds, so this is also the word being kept
+    /// for an index that is not there.
+    @MainActor
+    func testSearchingForAWordSelectedInTheCommentary() throws {
+        relaunch(versePerLine: true, strongs: nil, arguments: [
+            "-lastRef", "Genesis 1", "-commentaryScrollPosition", "0",
+            "-commentaryVersePosition", "1",
+        ])
+        selectReadingMode("Commentary")
+        let texts = app.scrollViews.matching(identifier: "reading.chapter-content").staticTexts
+        XCTAssertTrue(texts.firstMatch.waitForExistence(timeout: 10))
+        let passages = texts.allElementsBoundByIndex.map(\.label)
+        // By a place on the screen. A passage is taller than the reader and can
+        // start above it, where a press on the text itself would land.
+        searchForSelection(pressing: app)
+        XCTAssertTrue(
+            app.buttons["search.index-build"].waitForExistence(timeout: 5)
+                || app.staticTexts.matching(
+                    NSPredicate(format: "label ENDSWITH %@", "Results")
+                ).firstMatch.exists
+        )
+        if app.buttons["search.index-build"].exists {
+            XCTAssertTrue(app.staticTexts["MHCC"].exists,
+                          "Search is not on the commentary.")
+        }
+        let words = try XCTUnwrap(app.searchFields["Search"].value as? String)
+        XCTAssertTrue(!words.isEmpty && passages.contains { $0.contains(words) },
+                      "\"\(words)\" is not what was selected.")
+    }
+
     /// A Strong's row whose number tags a word of a Psalm's title shows the
     /// title, above the verse (issue #34).
     ///
@@ -283,6 +387,61 @@ final class SearchUITests: SimpleScriptureUITestCase {
     }
 
     // MARK: - Helpers
+
+    /// Relaunches with the KJV's Strong's numbers showing, or, with `strongs`,
+    /// as the display that key chooses.
+    @MainActor
+    private func relaunch(versePerLine: Bool, strongs: String?, arguments: [String]) {
+        app.terminate()
+        for key in ["strongsUnderlinePreference_KJV", "strongsInvisiblePreference_KJV"] {
+            app.launchArguments += ["-\(key)", key == strongs ? "YES" : "NO"]
+        }
+        app.launchArguments += [
+            "-strongsPreference_KJV", "YES",
+            "-morphPreference_KJV", "NO",
+            "-footnotesPreference_KJV", "NO",
+            "-vplPreference_KJV", versePerLine ? "YES" : "NO",
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "18",
+        ] + arguments
+        app.launch()
+        XCTAssertTrue(
+            app.buttons["reading.reference-picker"].waitForExistence(timeout: 20),
+            "SimpleScripture did not finish initialization."
+        )
+    }
+
+    /// Long-presses a word in the reader and chooses Search in its edit menu.
+    @MainActor
+    private func searchForSelection(
+        pressing element: XCUIElement,
+        at point: CGVector = CGVector(dx: 0.5, dy: 0.5),
+        offset: CGVector = .zero
+    ) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10))
+        element.coordinate(withNormalizedOffset: point).withOffset(offset)
+            .press(forDuration: 1)
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5),
+                      "The long press selected nothing.")
+        let search = app.menuItems["Search"]
+        XCTAssertTrue(search.exists, "The edit menu has no Search.")
+        search.tap()
+        XCTAssertTrue(app.searchFields["Search"].waitForExistence(timeout: 5),
+                      "Search did not open.")
+    }
+
+    /// Builds the index if the query is waiting for one.
+    @MainActor
+    private func buildTheIndexIfAsked() {
+        let buildIndex = app.buttons["search.index-build"]
+        guard buildIndex.waitForExistence(timeout: 2) else { return }
+        buildIndex.tap()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".*Results?"))
+                .firstMatch.waitForExistence(timeout: 90),
+            "The query did not run when its index was built."
+        )
+    }
 
     /// Turns on the Strong's option in the search options menu, which the
     /// field's text is then searched as. It is not saved, so every launch

@@ -200,6 +200,27 @@ final class PSSearchQuery: NSObject {
         return String(out)
     }
 
+    /// What to put in the search field to find `words`, text taken from a
+    /// chapter, as they stand. Nil when there is no letter or digit in them.
+    ///
+    /// Two words or more are quoted. A quoted phrase is matched whole under every
+    /// match type and with Fuzzy on (`textTerms`), so the words are found
+    /// together whatever the user has chosen, and nothing they chose has to be
+    /// changed for it. One word needs no quotes, and with Fuzzy on is a prefix
+    /// like any other.
+    ///
+    /// Quotes in the text go: one would end the phrase early. So does punctuation
+    /// at either end, the KJV's pilcrow included. The index holds none of it.
+    class func input(findingWords words: String) -> String? {
+        let plain = straighteningQuotes(words)
+            .replacingOccurrences(of: "\"", with: " ", options: .literal)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .alphanumerics.inverted)
+        guard !highlightTokens(in: plain).isEmpty else { return nil }
+        return plain.contains(" ") ? "\"\(plain)\"" : plain
+    }
+
     // MARK: - Spellings
 
     /// `term`, followed by its other spelling when it has an "ae" or an æ in

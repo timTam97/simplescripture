@@ -159,6 +159,27 @@ final class PSSearchIndexParityTests: XCTestCase {
                        "the phrase query's first hit moved")
         print("[search-parity] queries: \(out.mapValues { $0.count })")
 
+        // Text selected in the reader (`PSSearchQuery.input(findingWords:)`)
+        // finds the same verses under every match type, and a phrase with Fuzzy
+        // on as well.
+        let verse = "Love worketh no ill to his neighbour: "
+            + "therefore love is the fulfilling of the law."
+        for (selected, count) in [("neighbour", 122), ("his neighbour", 79),
+                                  ("his\nneighbour:", 79), (verse, 1)] {
+            let input = try XCTUnwrap(PSSearchQuery.input(findingWords: selected))
+            for matchType in [PSSearchType.AndSearch, .OrSearch, .ExactSearch] {
+                for fuzzy in [false, true] where !fuzzy || input.contains(" ") {
+                    let expression = try XCTUnwrap(PSSearchQuery.fts5Expression(
+                        fromUserInput: input, matchType: matchType, fuzzy: fuzzy,
+                        strongs: false))
+                    let hits = engine.runQuery(expression, scope: .AllRange, bookName: nil,
+                                               limit: 1_001, strongsTokens: nil)
+                    XCTAssertEqual(hits.count, count, "\(input), \(expression)")
+                    XCTAssertTrue(hits.contains { $0.reference == "Romans 13:10" }, input)
+                }
+            }
+        }
+
         // A Strong's query marks its rows where the number tags the words
         // (`PSSearchEngine.markStrongsWords`), as the chapter does: not at
         // every word spelled like one (issue #34).
@@ -212,6 +233,25 @@ final class PSSearchIndexParityTests: XCTestCase {
                        "in the field, and")
         XCTAssertEqual(PSSearchQuery.cleanDisplayText("a [] b"), "a b")
         XCTAssertEqual(PSSearchQuery.cleanDisplayText(""), "")
+    }
+
+    /// Selected text as the search field is given it.
+    func testInputFindingWordsQuotesAPhraseAndDropsWhatWouldBreakIt() {
+        let cases: [(String, String?)] = [
+            ("neighbour", "neighbour"),
+            (" neighbour: ", "neighbour"),
+            ("his\n neighbour", "\"his neighbour\""),
+            // Punctuation inside a word or a phrase is matched as it stands.
+            ("Beer\u{2013}sheba", "Beer\u{2013}sheba"),
+            ("LORD\u{2019}S house,", "\"LORD\u{2019}S house\""),
+            // A quote in the text would end the phrase early.
+            ("he said, \u{201C}Come unto me\u{201D} and", "\"he said, Come unto me and\""),
+            ("\u{B6}And God", "\"And God\""),
+            ("", nil), (" \n", nil), ("\u{B6}", nil), ("...", nil),
+        ]
+        for (selected, expected) in cases {
+            XCTAssertEqual(PSSearchQuery.input(findingWords: selected), expected, selected)
+        }
     }
 
     /// The diacritic fold, pinned against **known vectors**: Greek polytonic accents

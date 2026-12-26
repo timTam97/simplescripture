@@ -7,7 +7,8 @@
 //  `BGTaskScheduler.register` (must be called before `didFinishLaunching`
 //  returns), starting iCloud history sync once per process, the long-lived
 //  models, and the scene-orientation hook. URLs arrive via `onOpenURL` and are
-//  routed by `AppSession.open(_:)`.
+//  routed by `AppSession.open(_:)`. The window scene's class is here too: it adds
+//  Search to the edit menu of text selected in the reader.
 //
 //  Copyright (C) 2008-2010 CrossWire Bible Society
 //
@@ -24,9 +25,11 @@ final class SimpleScriptureAppDelegate: NSObject, UIApplicationDelegate {
 
     let session: AppSession
     let launchCoordinator = LaunchCoordinator()
-    private(set) lazy var readingWorkspace = ReadingWorkspaceModel(
-        session: session
-    )
+    private(set) lazy var readingWorkspace = {
+        let workspace = ReadingWorkspaceModel(session: session)
+        SimpleScriptureWindowScene.reading = workspace
+        return workspace
+    }()
 
     private let historyStore: HistoryStore
     private let searchIndexBackgroundManager: SearchIndexBackgroundManager
@@ -111,5 +114,46 @@ final class SimpleScriptureSceneOrientationDelegate: UIResponder,
         case .portrait:
             return isPad ? [.portrait, .portraitUpsideDown] : .portrait
         }
+    }
+}
+
+/// Adds Search to the edit menu of text selected in the reader (issue #11).
+///
+/// SwiftUI has no way to add to the menu of a selectable `Text`. UIKit does:
+/// every responder from the selected text up is asked, through
+/// `buildMenu(with:)`. MEASURED (iOS 27.3): the last one asked is the window
+/// scene. The application, its delegate and the scene's delegate are not asked,
+/// and everything below the scene is SwiftUI's own. A hosting controller of ours
+/// round the reader would be asked too, and moved the navigation bar 10 pt and
+/// the tab bar 34.
+///
+/// **Named in `Info.plist`, under `UISceneConfigurations`, and nowhere else.**
+/// `sceneClass` on the configuration the app delegate returns does nothing:
+/// SwiftUI keeps that configuration's `delegateClass` and drops the rest
+/// (MEASURED). With the name missing or misspelt the scene is a plain
+/// `UIWindowScene`, and the menu loses Search with nothing logged by the app.
+/// Pinned by `testTheWindowSceneIsTheOneThatAddsSearchToTheEditMenu`.
+final class SimpleScriptureWindowScene: UIWindowScene {
+    static weak var reading: ReadingWorkspaceModel?
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .context,
+              let reading = Self.reading,
+              let selection = ReaderTextSelection.current,
+              let input = reading.searchInput(forSelection: selection.range,
+                                              of: selection.text) else { return }
+        let search = UIAction(
+            title: NSLocalizedString("ReaderSelectionSearch", comment: ""),
+            image: UIImage(systemName: "magnifyingglass")
+        ) { [weak reading] _ in
+            reading?.searchSelection(input)
+        }
+        // After Copy. A menu with no standard edit group is not a selection's,
+        // and gets nothing.
+        builder.insertSibling(
+            UIMenu(options: .displayInline, children: [search]),
+            afterMenu: .standardEdit
+        )
     }
 }

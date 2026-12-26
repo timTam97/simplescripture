@@ -2576,6 +2576,122 @@ final class PSChapterDocumentParityTests: XCTestCase {
         }
     }
 
+    // MARK: - The words of a text selection
+
+    /// A selection in the reader gives the chapter's words and nothing else,
+    /// verse by verse, in both layouts and with every marker showing.
+    ///
+    /// UIKit reports a selection as characters, so `God<0430> created` and a
+    /// verse number come out of it looking like words. Each row the reader draws
+    /// is selected whole here, which has to give what the search index is held
+    /// to for that verse (`searchableWords`).
+    @MainActor
+    func testASelectionGivesTheChaptersWordsWithoutItsMarkers() throws {
+        func scalars(_ text: String) -> Range<Int> { 0..<text.unicodeScalars.count }
+        func words(_ runs: [InlineRun]) -> String {
+            ChapterTextRenderer.searchableWords(of: runs).words
+        }
+        let chapters: [(module: String, kind: PSChapterAssembler.ModuleKind,
+                        mode: ReadingMode, refs: [String])] = [
+            ("KJV", .bible, .bible, Self.sampleRefs),
+            ("MHCC", .commentary, .commentary, ["Genesis 1", "Psalms 23", "Matthew 1"]),
+        ]
+        for (module, kind, mode, refs) in chapters {
+            for ref in refs {
+                let pane = ReaderPaneModel(mode: mode)
+                pane.document = try XCTUnwrap(PSContentReader.shared.chapterDocument(
+                    module: module, ref: ref, kind: kind, options: .allOn
+                ))
+                let style = pane.textStyle
+
+                pane.versePerLine = true
+                for verse in pane.document.verses where !verse.isIntro || verse.hasVisibleText {
+                    let row = String(ChapterTextRenderer.labelledVerse(
+                        verse, style: style, tappable: true).characters)
+                    XCTAssertEqual(pane.selectedWords(scalars(row), of: row),
+                                   [words(verse.runs)], "\(module) \(ref):\(verse.number)")
+                }
+                for heading in pane.document.verses.flatMap(\.headings) {
+                    let row = String(ChapterTextRenderer.text(for: heading, style: style)
+                        .characters)
+                    XCTAssertEqual(pane.selectedWords(scalars(row), of: row),
+                                   [words(heading.runs)], "\(module) \(ref): \(row)")
+                }
+
+                pane.versePerLine = false
+                for paragraph in pane.paragraphs {
+                    let row = ChapterTextRenderer.flowedPieces(
+                        for: paragraph, style: style, tappable: true
+                    ).map { String($0.text.characters) }.joined()
+                    guard !row.isEmpty else { continue }
+                    XCTAssertEqual(pane.selectedWords(scalars(row), of: row),
+                                   paragraph.verses.map { words($0.runs) },
+                                   "\(module) \(ref), paragraph \(paragraph.id)")
+                }
+            }
+        }
+    }
+
+    /// Part of a row, and what the edit menu's Search then looks for.
+    @MainActor
+    func testASelectionIsSearchedForAsItsWords() throws {
+        let workspace = ReadingWorkspaceModel()
+        workspace.bible.document = try XCTUnwrap(PSContentReader.shared.chapterDocument(
+            module: "KJV", ref: "Genesis 1", kind: .bible, options: .allOn
+        ))
+        let style = workspace.bible.textStyle
+
+        func input(_ selected: String, in row: String,
+                   file: StaticString = #filePath, line: UInt = #line) throws -> String? {
+            let range = try XCTUnwrap(row.range(of: selected), selected, file: file, line: line)
+            let start = row[..<range.lowerBound].unicodeScalars.count
+            return workspace.searchInput(
+                forSelection: start..<(start + row[range].unicodeScalars.count), of: row
+            )
+        }
+
+        workspace.bible.versePerLine = true
+        let verse = try XCTUnwrap(workspace.bible.document.verses.first { $0.number == 1 })
+        let row = String(ChapterTextRenderer.labelledVerse(
+            verse, style: style, tappable: true).characters)
+        XCTAssertTrue(row.contains("God<0430> created<"), row)
+        XCTAssertEqual(try input("beginning", in: row), "beginning")
+        // A phrase is quoted, and the marker inside it is gone.
+        XCTAssertEqual(try input("God<0430> created", in: row), "\"God created\"")
+        // Half a marker is no more a word than a whole one.
+        XCTAssertEqual(try input("God<04", in: row), "God")
+        XCTAssertEqual(try input("30> created", in: row), "created")
+        // The verse's number is not searched for, alone or with the first word.
+        XCTAssertNil(try input("1\u{202F}", in: row))
+        XCTAssertEqual(try input("1\u{202F} In", in: row), "In")
+        XCTAssertNil(try input("<0430>", in: row))
+        // Text that is no row of the chapter: a study popup's.
+        XCTAssertNil(workspace.searchInput(forSelection: 0..<3, of: "God, gods"))
+
+        workspace.bible.versePerLine = false
+        let paragraph = try XCTUnwrap(workspace.bible.paragraphs.first {
+            $0.verses.contains { $0.number == 1 }
+        })
+        let flowed = ChapterTextRenderer.flowedPieces(
+            for: paragraph, style: style, tappable: true
+        ).map { String($0.text.characters) }.joined()
+        let end = try XCTUnwrap(flowed.range(of: "the earth<0776>. 2\u{202F}"))
+        // Into the next verse's number, and still verse 1's words.
+        XCTAssertEqual(try input(String(flowed[end]), in: flowed), "\"the earth\"")
+        // Into its words: no verse holds both, so there is nothing to offer.
+        XCTAssertNil(try input(String(flowed[end]) + "And", in: flowed))
+        // A verse further on is read from its own place.
+        XCTAssertEqual(try input("moved", in: flowed), "moved")
+        // A verse that opens a paragraph opens with the pilcrow.
+        let sixth = try XCTUnwrap(workspace.bible.paragraphs.first {
+            $0.verses.first?.number == 6
+        })
+        let sixthRow = ChapterTextRenderer.flowedPieces(
+            for: sixth, style: style, tappable: true
+        ).map { String($0.text.characters) }.joined()
+        XCTAssertEqual(try input("\u{B6}And God", in: sixthRow), "\"And God\"")
+    }
+
     // MARK: - The flowed paragraph's join
 
     /// Flowing verses have a space between them, and a verse number cannot be

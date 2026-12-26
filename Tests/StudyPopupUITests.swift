@@ -383,6 +383,23 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
                       "A selection in another verse stopped the space opening its entry.")
     }
 
+    /// Search is offered for the chapter's text and not for a study entry's.
+    @MainActor
+    func testTextSelectedInAnEntryOffersNoSearch() {
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+        let beginning = strongsWordLink("pslink://strongsword/H07225")
+        XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+        beginning.tap()
+        let definition = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "firstfruit")
+        ).firstMatch
+        XCTAssertTrue(definition.waitForExistence(timeout: 10))
+        definition.press(forDuration: 1)
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5),
+                      "The long press selected nothing.")
+        XCTAssertFalse(app.menuItems["Search"].exists)
+    }
+
     // MARK: - Helpers
 
     /// What `openGenesis1WithStrongsNumbers` shows, each a full set of the
