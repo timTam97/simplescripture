@@ -7,8 +7,8 @@
 //  `BGTaskScheduler.register` (must be called before `didFinishLaunching`
 //  returns), starting iCloud history sync once per process, the long-lived
 //  models, and the scene-orientation hook. URLs arrive via `onOpenURL` and are
-//  routed by `AppSession.open(_:)`. The window scene's class is here too: it adds
-//  Search to the edit menu of text selected in the reader.
+//  routed by `AppSession.open(_:)`. The window scene's `buildMenu(with:)` is here
+//  too: it adds Search to the edit menu of text selected in the reader.
 //
 //  Copyright (C) 2008-2010 CrossWire Bible Society
 //
@@ -27,7 +27,7 @@ final class SimpleScriptureAppDelegate: NSObject, UIApplicationDelegate {
     let launchCoordinator = LaunchCoordinator()
     private(set) lazy var readingWorkspace = {
         let workspace = ReadingWorkspaceModel(session: session)
-        SimpleScriptureWindowScene.reading = workspace
+        ReaderEditMenu.reading = workspace
         return workspace
     }()
 
@@ -126,20 +126,13 @@ final class SimpleScriptureSceneOrientationDelegate: UIResponder,
 /// and everything below the scene is SwiftUI's own. A hosting controller of ours
 /// round the reader would be asked too, and moved the navigation bar 10 pt and
 /// the tab bar 34.
-///
-/// **Named in `Info.plist`, under `UISceneConfigurations`, and nowhere else.**
-/// `sceneClass` on the configuration the app delegate returns does nothing:
-/// SwiftUI keeps that configuration's `delegateClass` and drops the rest
-/// (MEASURED). With the name missing or misspelt the scene is a plain
-/// `UIWindowScene`, and the menu loses Search with nothing logged by the app.
-/// Pinned by `testTheWindowSceneIsTheOneThatAddsSearchToTheEditMenu`.
-final class SimpleScriptureWindowScene: UIWindowScene {
+@MainActor
+enum ReaderEditMenu {
     static weak var reading: ReadingWorkspaceModel?
 
-    override func buildMenu(with builder: any UIMenuBuilder) {
-        super.buildMenu(with: builder)
+    fileprivate static func addSearch(to builder: any UIMenuBuilder) {
         guard builder.system == .context,
-              let reading = Self.reading,
+              let reading,
               let selection = ReaderTextSelection.current,
               let input = reading.searchInput(forSelection: selection.range,
                                               of: selection.text) else { return }
@@ -155,5 +148,22 @@ final class SimpleScriptureWindowScene: UIWindowScene {
             UIMenu(options: .displayInline, children: [search]),
             afterMenu: .standardEdit
         )
+    }
+}
+
+/// **On `UIWindowScene` itself, not on a subclass of it.** A subclass has to be
+/// named in `Info.plist`, and iOS reads that only when it makes a scene session.
+/// It saves the session, class included, and restores it at every launch after.
+/// MEASURED (iOS 27.3): an app updated from a build that named no class kept a
+/// plain `UIWindowScene` at its first launch and its second, with the bundle
+/// version raised or not. Search was in the menu of a new install only.
+///
+/// UIKit gives `UIWindowScene` no `buildMenu(with:)` of its own (iOS 27.3), so
+/// this replaces nothing and `super` is what ran before. If it gains one, this
+/// would hide it: `testTheWindowSceneAddsSearchToTheEditMenu` fails then.
+extension UIWindowScene {
+    open override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        ReaderEditMenu.addSearch(to: builder)
     }
 }

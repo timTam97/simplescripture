@@ -2108,17 +2108,22 @@ final class AppStateStoresTests: XCTestCase {
 
     // MARK: Text selected in the reader (issue #11)
 
-    /// The edit menu's Search comes from the window scene, whose class only
-    /// `Info.plist` names. Misspelt there, UIKit makes a plain `UIWindowScene`,
-    /// the app runs as before and the menu has no Search.
+    /// The edit menu's Search comes from `buildMenu(with:)` on `UIWindowScene`,
+    /// which has none from UIKit. Two of them would mean UIKit now has one too,
+    /// and that the app's is hiding it.
+    ///
+    /// On the class every scene has, and not a subclass: a scene restored from
+    /// before an update is a plain `UIWindowScene`, and had no Search.
     @MainActor
-    func testTheWindowSceneIsTheOneThatAddsSearchToTheEditMenu() {
-        let scenes = UIApplication.shared.connectedScenes
-        XCTAssertFalse(scenes.isEmpty)
-        for scene in scenes {
-            XCTAssertTrue(scene is SimpleScriptureWindowScene, "\(type(of: scene))")
+    func testTheWindowSceneAddsSearchToTheEditMenu() throws {
+        var count: UInt32 = 0
+        let methods = try XCTUnwrap(class_copyMethodList(UIWindowScene.self, &count))
+        defer { free(methods) }
+        let own = (0..<Int(count)).filter {
+            method_getName(methods[$0]) == #selector(UIResponder.buildMenu(with:))
         }
-        XCTAssertNotNil(SimpleScriptureWindowScene.reading)
+        XCTAssertEqual(own.count, 1)
+        XCTAssertNotNil(ReaderEditMenu.reading)
     }
 
     /// Searching for selected text searches the module it was selected in, all
@@ -6925,7 +6930,7 @@ final class AppStateStoresTests: XCTestCase {
     /// text search's terms do, and end by the same ways out.
     @MainActor
     func testAStrongsResultMarksTheWordsItsNumberTagsInTheChapterItOpens() throws {
-        try withSearchResultRoute { standard, workspace in
+        withSearchResultRoute { standard, workspace in
             let numbers = PSSearchQuery.strongsTokens(fromUserInput: "H430")
             // A text result's terms showing in the commentary, ended by the open.
             workspace.highlightSearchTerms(["grace"], mode: .commentary)
@@ -7018,7 +7023,7 @@ final class AppStateStoresTests: XCTestCase {
     /// turns the host's reader from the default to Off.
     @MainActor
     func testUnderlinedWordsHideTheNumbersAndLinkTheWords() throws {
-        try withSearchResultRoute { standard, workspace in
+        withSearchResultRoute { standard, workspace in
             let module = BundledModules.bible
             let keys = [Defaults.strongsPreference, Defaults.strongsUnderlinePreference,
                         Defaults.strongsInvisiblePreference]
