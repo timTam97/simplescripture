@@ -912,12 +912,22 @@ private struct MissedWordTapFeedback: View {
 private extension View {
     /// Runs alongside native links and text selection. The gesture mask keeps
     /// the text's view identity stable when Strong's word taps are disabled.
+    ///
+    /// A tap that iOS uses on the text's own selection opens nothing and is no
+    /// miss (`ReaderTextSelection`). The glyph store takes the tap in the text's
+    /// coordinates and the selection check takes it in the window's, so the
+    /// gesture reports both.
     func handlesWordTaps(in pane: ReaderPaneModel, glyphs: TextGlyphStore,
                          enabled: Bool) -> some View {
         simultaneousGesture(
-            SpatialTapGesture().onEnded { tap in
-                pane.textTapped(glyphs.target(at: tap.location))
-            },
+            SpatialTapGesture()
+                .simultaneously(with: SpatialTapGesture(coordinateSpace: .global))
+                .onEnded { taps in
+                    guard let inText = taps.first?.location,
+                          let inWindow = taps.second?.location,
+                          !ReaderTextSelection.takesTap(at: inWindow) else { return }
+                    pane.textTapped(glyphs.target(at: inText))
+                },
             including: enabled ? .all : .none
         )
     }
@@ -988,6 +998,50 @@ private extension View {
             }
             return .handled
         })
+    }
+}
+
+/// Whether a tap belongs to the text selection on screen.
+///
+/// A tap in the text that holds a selection is how a reader puts the selection
+/// away, or brings its menu back. Without this check the same tap also opened
+/// the dictionary entry of the word nearest to it.
+///
+/// SwiftUI does not report a selectable `Text`'s selection, but UIKit does: the
+/// view that draws it is the first responder and a `UITextInput`. MEASURED (iOS
+/// 27.3):
+///
+/// - **Ask as the tap ends, not a turn later.** The selection was still there at
+///   the tap's end every time, and iOS had cleared it by the next main-queue
+///   turn, which is where `ReaderPaneModel.textTapped` decides.
+/// - **Only a tap in the same `Text` counts.** iOS leaves a selection alone when
+///   the tap lands in another verse, so one left behind after Copy would
+///   otherwise turn these taps off for the rest of the chapter.
+/// - **Hit-test; do not compare frames.** The hidden pane keeps its selection.
+///   One in the commentary's 1,028 pt summary covered the whole Bible page.
+@MainActor
+enum ReaderTextSelection {
+    static func takesTap(at point: CGPoint) -> Bool {
+        guard let view = UIResponder.currentFirstResponder as? UIView,
+              let selection = (view as? any UITextInput)?.selectedTextRange,
+              !selection.isEmpty else { return false }
+        return view.window?.hitTest(point, with: nil) === view
+    }
+}
+
+private extension UIResponder {
+    private static weak var reportedFirstResponder: UIResponder?
+
+    /// An action sent to no target goes to the first responder.
+    static var currentFirstResponder: UIResponder? {
+        reportedFirstResponder = nil
+        UIApplication.shared.sendAction(#selector(reportAsFirstResponder),
+                                        to: nil, from: nil, for: nil)
+        return reportedFirstResponder
+    }
+
+    @objc func reportAsFirstResponder() {
+        Self.reportedFirstResponder = self
     }
 }
 

@@ -330,6 +330,59 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         tapBetweenLines(nearUpperWord: false)
     }
 
+    /// A tap that puts a text selection away opens no entry, though it lands in
+    /// a space that otherwise belongs to the nearer word. iOS clears a selection
+    /// only for a tap in the text that holds it. With a row per verse, a space in
+    /// another verse still opens its entry; in a flowing paragraph the verses
+    /// are one text.
+    @MainActor
+    func testATapThatPutsASelectionAwayOpensNoEntry() {
+        let readerArguments = app.launchArguments + [
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "26",
+        ]
+        let popup = app.descendants(matching: .any)["study.popup"].firstMatch
+        let copy = app.menuItems["Copy"]
+        let beginning = strongsWordLink("pslink://strongsword/H07225")
+        let created = strongsWordLink("pslink://strongsword/H0853/H01254")
+
+        func select(_ word: XCUIElement) {
+            XCTAssertTrue(word.waitForExistence(timeout: 10))
+            word.press(forDuration: 1)
+            XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        }
+        /// The space after "In the beginning", 2 pt from its last letter.
+        func tapSpaceInVerseOne() {
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: 2, dy: 0))
+                .tap()
+        }
+        func tapSpacePuttingSelectionAway() {
+            tapSpaceInVerseOne()
+            XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "The tap left the edit menu up.")
+            XCTAssertFalse(popup.waitForExistence(timeout: 3),
+                           "The tap that put the selection away opened an entry.")
+            tapSpaceInVerseOne()
+            XCTAssertTrue(popup.waitForExistence(timeout: 10),
+                          "The space opened no entry once the selection was gone.")
+        }
+
+        for versePerLine in ["YES", "NO"] {
+            app.launchArguments = readerArguments + ["-vplPreference_KJV", versePerLine]
+            openGenesis1WithStrongsNumbers(shownAs: .invisible)
+            select(created)
+            tapSpacePuttingSelectionAway()
+        }
+
+        // A selection in verse 2 leaves verse 1's spaces working.
+        app.launchArguments = readerArguments + ["-vplPreference_KJV", "YES"]
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+        select(strongsWordLink("pslink://strongsword/H07307"))
+        tapSpaceInVerseOne()
+        XCTAssertTrue(popup.waitForExistence(timeout: 10),
+                      "A selection in another verse stopped the space opening its entry.")
+    }
+
     // MARK: - Helpers
 
     /// What `openGenesis1WithStrongsNumbers` shows, each a full set of the
