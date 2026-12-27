@@ -113,6 +113,12 @@ enum ChapterTextRenderer {
         }
     }
 
+    /// What a verse's number label reads. `verseLabel` draws it, and
+    /// `ReaderPaneModel.selectedWords` steps over it.
+    static func verseLabelText(_ number: Int) -> String {
+        "\(number)\u{202F}"
+    }
+
     /// The verse number as a superscript label (75% size, semibold, body colour).
     ///
     /// `tappable` carries the verse-menu link. It is false on a commentary:
@@ -131,7 +137,7 @@ enum ChapterTextRenderer {
         // width exactly but still stranded 2. U+202F is the wider gap: 3.0 pt
         // against 1.25 pt at the default size, both from a fallback font (Georgia
         // has neither glyph).
-        var label = AttributedString("\(number)\u{202F}")
+        var label = AttributedString(verseLabelText(number))
         // 0.75 and SEMIBOLD (not 0.7 regular): at 12pt in flowing prose, colour
         // alone does not distinguish a verse number from a grey Strong's marker, and
         // the chapter reads as one run of superscripts. Weight separates them
@@ -186,6 +192,39 @@ enum ChapterTextRenderer {
         jacket(verse.strongsMarks, in: &out)
         flashStrongsWord(flash, among: verse.strongsWords, in: &out)
         return out
+    }
+
+    /// A verse on a row of its own: its number, a space and its text. The intro
+    /// has no number.
+    static func labelledVerse(_ verse: ChapterVerse, style: Style, tappable: Bool,
+                              flashing flash: Int? = nil) -> AttributedString {
+        var out = AttributedString()
+        if !verse.isIntro {
+            out += verseLabel(verse.number, style: style, tappable: tappable)
+            out += AttributedString(" ")
+        }
+        out += text(for: verse, style: style, flashing: flash)
+        return out
+    }
+
+    /// The words of `runs` inside `selection`, with the Strong's, morph and
+    /// footnote markers left out. `start` is where the runs begin in the text
+    /// that was selected from; both are counted in unicode scalars, as
+    /// `searchableWords(of:)` counts them.
+    static func words(of runs: [InlineRun], startingAt start: Int,
+                      in selection: Range<Int>) -> String {
+        var words = String.UnicodeScalarView()
+        var offset = start
+        for run in runs {
+            let scalars = run.text.unicodeScalars
+            let span = offset..<(offset + scalars.count)
+            offset = span.upperBound
+            let selected = span.clamped(to: selection)
+            guard !run.isMarker, !selected.isEmpty else { continue }
+            words.append(contentsOf: scalars.dropFirst(selected.lowerBound - span.lowerBound)
+                .prefix(selected.count))
+        }
+        return String(words)
     }
 
     /// A flowing paragraph's verses, one piece per verse: its number, its text, and
@@ -911,6 +950,7 @@ struct ChapterTextView: View {
         // without a `pageTurn`, and is swapped in place.
         .animation(ChapterPageTransition.animation(reduceMotion: reduceMotion),
                    value: pane.pageTurn.count)
+        .putsSelectionAwayOnTap()
         // In a view of its own, so a miss re-evaluates that and nothing else.
         .background { MissedWordTapFeedback(pane: pane) }
         // The identifier the XCUITests match on.
@@ -939,21 +979,15 @@ private extension View {
     /// Runs alongside native links and text selection. The gesture mask keeps
     /// the text's view identity stable when Strong's word taps are disabled.
     ///
-    /// A tap that iOS uses on the text's own selection opens nothing and is no
-    /// miss (`ReaderTextSelection`). The glyph store takes the tap in the text's
-    /// coordinates and the selection check takes it in the window's, so the
-    /// gesture reports both.
+    /// With a selection showing, a tap is about the selection: it opens nothing
+    /// and is no miss (`ReaderTextSelection`).
     func handlesWordTaps(in pane: ReaderPaneModel, glyphs: TextGlyphStore,
                          enabled: Bool) -> some View {
         simultaneousGesture(
-            SpatialTapGesture()
-                .simultaneously(with: SpatialTapGesture(coordinateSpace: .global))
-                .onEnded { taps in
-                    guard let inText = taps.first?.location,
-                          let inWindow = taps.second?.location,
-                          !ReaderTextSelection.takesTap(at: inWindow) else { return }
-                    pane.textTapped(glyphs.target(at: inText))
-                },
+            SpatialTapGesture().onEnded { tap in
+                guard !ReaderTextSelection.isShowing else { return }
+                pane.textTapped(glyphs.target(at: tap.location))
+            },
             including: enabled ? .all : .none
         )
     }
@@ -1011,10 +1045,12 @@ private extension View {
     /// below and a tap on one goes to the system, which has nothing registered
     /// for `pslink://`: nothing happens.
     ///
-    /// `.handled` is claimed only for a link the pane takes. Anything else is left
-    /// to the system; a `.handled` with no handler behind it swallows the tap.
+    /// `.handled` is claimed only for a link the pane takes, and for one tapped to
+    /// put a selection away. Anything else is left to the system; a `.handled`
+    /// with no handler behind it swallows the tap.
     func routesChapterLinks(to pane: ReaderPaneModel) -> some View {
         environment(\.openURL, OpenURLAction { url in
+            guard !ReaderTextSelection.takesLinkTap() else { return .handled }
             // Any link, ours or not: the tap was not a miss (`textTapped`).
             pane.linkTapped()
             guard pane.openChapterLink(url) else {
@@ -1027,35 +1063,160 @@ private extension View {
     }
 }
 
-/// Whether a tap belongs to the text selection on screen.
-///
-/// A tap in the text that holds a selection is how a reader puts the selection
-/// away, or brings its menu back. Without this check the same tap also opened
-/// the dictionary entry of the word nearest to it.
+/// The text selection on screen, and what a tap does while there is one.
 ///
 /// SwiftUI does not report a selectable `Text`'s selection, but UIKit does: the
-/// view that draws it is the first responder and a `UITextInput`. MEASURED (iOS
-/// 27.3):
+/// view that draws it is the first responder and a `UITextInput`.
 ///
-/// - **Ask as the tap ends, not a turn later.** The selection was still there at
-///   the tap's end every time, and iOS had cleared it by the next main-queue
-///   turn, which is where `ReaderPaneModel.textTapped` decides.
-/// - **Only a tap in the same `Text` counts.** iOS leaves a selection alone when
-///   the tap lands in another verse, so one left behind after Copy would
-///   otherwise turn these taps off for the rest of the chapter.
-/// - **Hit-test; do not compare frames.** The hidden pane keeps its selection.
-///   One in the commentary's 1,028 pt summary covered the whole Bible page.
+/// **While a selection is showing, a tap puts it away and does nothing else.** No
+/// entry opens, wherever the tap lands. iOS does this only for a tap on unlinked
+/// text in the `Text` that holds the selection. MEASURED (iOS 27.3): a tap on a
+/// link opened the link and left the selection, and a tap in another verse or in
+/// the margin left it too. With Invisible or Underlined Words nearly every word
+/// is a link, so a tap meant to put a selection away opened an entry instead.
+///
+/// - `putsSelectionAwayOnTap()` puts it away, for a tap anywhere in the view.
+/// - Whatever a tap can open asks here first: `takesLinkTap()` for a link,
+///   `isShowing` for the space between linked words.
+/// - A tap inside the selection is left to iOS, which shows or hides the edit
+///   menu. A link in the chapter takes the tap from iOS even there, so on one it
+///   puts the selection away.
+///
+/// All of them are asked in the one pass that ends the tap, the link last, so the
+/// selection is cleared a main-queue turn later (`putAway()`).
 @MainActor
 enum ReaderTextSelection {
-    static func takesTap(at point: CGPoint) -> Bool {
-        guard let view = UIResponder.currentFirstResponder as? UIView,
-              let selection = (view as? any UITextInput)?.selectedTextRange,
-              !selection.isEmpty else { return false }
-        return view.window?.hitTest(point, with: nil) === view
+    /// The whole text a selection is in, and the part of it selected, in unicode
+    /// scalars.
+    struct Selection: Equatable {
+        let text: String
+        let range: Range<Int>
+    }
+
+    /// Nil with nothing selected.
+    ///
+    /// Counted from the text itself, not with `offset(from:to:)`: what unit that
+    /// answers in is the view's own affair.
+    static var current: Selection? {
+        guard let input, let selection = input.selectedTextRange,
+              let selected = input.text(in: selection),
+              let whole = input.textRange(from: input.beginningOfDocument,
+                                          to: input.endOfDocument),
+              let text = input.text(in: whole),
+              let before = input.textRange(from: input.beginningOfDocument,
+                                           to: selection.start) else { return nil }
+        let start = (input.text(in: before) ?? "").unicodeScalars.count
+        return Selection(text: text,
+                         range: start..<(start + selected.unicodeScalars.count))
+    }
+
+    /// Whether the reader can see a selection.
+    ///
+    /// Not only whether there is one, or a tap would do nothing for no reason
+    /// anyone could see. MEASURED (iOS 27.3): a selection outlives Copy and is
+    /// still there scrolled off the screen, and the pane that is not showing
+    /// keeps its own, at opacity 0.
+    static var isShowing: Bool {
+        guard let view = input as? UIView, let window = view.window,
+              sequence(first: view, next: \.superview)
+                .allSatisfy({ !$0.isHidden && $0.alpha > 0 }) else { return false }
+        let screen = window.bounds.inset(by: window.safeAreaInsets)
+        return rects.contains { $0.intersects(screen) }
+    }
+
+    /// Whether `point`, in the window's coordinates, is in the selected text.
+    static func contains(_ point: CGPoint) -> Bool {
+        rects.contains { $0.contains(point) }
+    }
+
+    /// Whether a tap on a link belongs to a selection that is showing, which it
+    /// then puts away. The link must not open.
+    ///
+    /// Puts it away itself, though `putsSelectionAwayOnTap()` has for most taps:
+    /// not for one inside the selection, nor for a link opened without a touch.
+    static func takesLinkTap() -> Bool {
+        guard isShowing else { return false }
+        putAway()
+        return true
+    }
+
+    /// Clears the selection, a main-queue turn from now.
+    static func putAway() {
+        guard let input else { return }
+        Task { @MainActor in input.selectedTextRange = nil }
+    }
+
+    private static var input: (any UITextInput)? {
+        guard let input = UIResponder.currentFirstResponder as? any UITextInput,
+              let selection = input.selectedTextRange,
+              !selection.isEmpty else { return nil }
+        return input
+    }
+
+    /// The selected text's lines, in the window's coordinates.
+    private static var rects: [CGRect] {
+        guard let input, let view = input as? UIView,
+              let selection = input.selectedTextRange else { return [] }
+        return input.selectionRects(for: selection).map { view.convert($0.rect, to: nil) }
     }
 }
 
-private extension UIResponder {
+/// A tap beside a selection that was showing when the finger came down.
+///
+/// **A UIKit recogniser because it has to know that.** MEASURED (iOS 27.3): a long
+/// press let go soon after it selects (0.55 and 0.65 s, not 0.8) still ends as a
+/// tap, in SwiftUI too, and would put away the selection it had just made. A
+/// SwiftUI tap gesture hears of a touch only at its end. This one takes no touch
+/// at all unless a selection is showing.
+private struct SelectionDismissalTap: UIGestureRecognizerRepresentable {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private(set) var selectionAtTouchDown: ReaderTextSelection.Selection?
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            selectionAtTouchDown = ReaderTextSelection.isShowing
+                ? ReaderTextSelection.current : nil
+            return selectionAtTouchDown != nil
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
+        let tap = UITapGestureRecognizer()
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = context.coordinator
+        return tap
+    }
+
+    func handleUIGestureRecognizerAction(_ tap: UITapGestureRecognizer,
+                                         context: Context) {
+        // Not the same selection: the touch was a press that made a new one.
+        guard let before = context.coordinator.selectionAtTouchDown,
+              ReaderTextSelection.current == before,
+              !ReaderTextSelection.contains(tap.location(in: nil)) else { return }
+        ReaderTextSelection.putAway()
+    }
+}
+
+private extension View {
+    /// See `ReaderTextSelection`.
+    func putsSelectionAwayOnTap() -> some View {
+        gesture(SelectionDismissalTap())
+    }
+}
+
+extension UIResponder {
     private static weak var reportedFirstResponder: UIResponder?
 
     /// An action sent to no target goes to the first responder.
@@ -1066,7 +1227,7 @@ private extension UIResponder {
         return reportedFirstResponder
     }
 
-    @objc func reportAsFirstResponder() {
+    @objc private func reportAsFirstResponder() {
         Self.reportedFirstResponder = self
     }
 }
@@ -1368,6 +1529,10 @@ private struct VerseRow: View {
             // line, and the padding below it.
             if !verse.isIntro || verse.hasVisibleText {
                 let linksWords = !verse.strongsWords.isEmpty
+                let labelled = ChapterTextRenderer.labelledVerse(
+                    verse, style: style, tappable: pane.mode == .bible,
+                    flashing: pane.flashedStrongsWord
+                )
                 ChapterRunsText(text: ChapterTextRenderer.wordTapText(labelled, linksWords: linksWords),
                                 pane: pane, style: style, linksWords: linksWords)
                     .padding(.bottom, style.fontSize * 0.35)
@@ -1393,21 +1558,6 @@ private struct VerseRow: View {
                 .padding(.top, interlinear.gapAboveWords)
                 .padding(.bottom, interlinear.gapAfterVerse)
         }
-    }
-
-    private var labelled: AttributedString {
-        var out = AttributedString()
-        if !verse.isIntro {
-            out += ChapterTextRenderer.verseLabel(
-                verse.number,
-                style: style,
-                tappable: pane.mode == .bible
-            )
-            out += AttributedString(" ")
-        }
-        out += ChapterTextRenderer.text(for: verse, style: style,
-                                        flashing: pane.flashedStrongsWord)
-        return out
     }
 }
 
@@ -1543,6 +1693,7 @@ struct EntryBlocksView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 28)
         .environment(\.openURL, OpenURLAction { url in
+            guard !ReaderTextSelection.takesLinkTap() else { return .handled }
             // `.handled` is claimed ONLY when there is a handler: returning `.handled`
             // with no handler silently eats the tap on a link that looks live. Both
             // call sites pass `openLink`; this keeps a future surface that forgets to
@@ -1554,6 +1705,7 @@ struct EntryBlocksView: View {
             return .handled
         })
         .textSelection(.enabled)
+        .putsSelectionAwayOnTap()
     }
 
     /// An empty block is the lexicons' paragraph spacing (a doubled `<br />`), so it

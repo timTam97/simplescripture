@@ -1582,6 +1582,69 @@ final class ReaderPaneModel {
         mode == .bible ? .redisplayPrimaryBible : .redisplayPrimaryCommentary
     }
 
+    /// The chapter's words inside a text selection: one string for each verse
+    /// drawn in the selected text, empty for a verse the selection does not
+    /// reach, or one for a heading. Nil when `text` is not a row of this chapter,
+    /// which is how a selection in a study popup is told from one in the reader.
+    ///
+    /// `text` is the whole text of the row the selection is in and `selection`
+    /// is counted in its unicode scalars (`ReaderTextSelection.current`). The
+    /// row is found by what it reads and the words are taken from its runs,
+    /// because the selection itself is only characters: `God<0430> created` and
+    /// a verse number come out of it looking like words (MEASURED, iOS 27.3: the
+    /// view that draws the selection does not implement `attributedText(in:)`).
+    func selectedWords(_ selection: Range<Int>, of text: String) -> [String]? {
+        let headings = versePerLine
+            ? document.verses.flatMap(\.headings)
+            : paragraphs.flatMap(\.headings)
+        if let heading = headings.first(where: {
+            $0.runs.map(\.text).joined() == text
+        }) {
+            return [ChapterTextRenderer.words(of: heading.runs, startingAt: 0,
+                                              in: selection)]
+        }
+
+        // A row begins with its first verse's number, so at most one row without
+        // an intro is built to be compared.
+        func mayBegin(with verse: ChapterVerse?) -> Bool {
+            guard let verse, !verse.isIntro else { return true }
+            return text.hasPrefix(ChapterTextRenderer.verseLabelText(verse.number))
+        }
+        if versePerLine {
+            for verse in document.verses where mayBegin(with: verse) {
+                let row = ChapterTextRenderer.labelledVerse(
+                    verse, style: textStyle, tappable: false
+                )
+                guard String(row.characters) == text else { continue }
+                let runs = verse.runs.map(\.text.unicodeScalars.count).reduce(0, +)
+                return [ChapterTextRenderer.words(
+                    of: verse.runs, startingAt: row.unicodeScalars.count - runs,
+                    in: selection
+                )]
+            }
+            return nil
+        }
+        for paragraph in paragraphs where mayBegin(with: paragraph.verses.first) {
+            let pieces = ChapterTextRenderer.flowedPieces(
+                for: paragraph, style: textStyle, tappable: false
+            )
+            guard pieces.map({ String($0.text.characters) }).joined() == text else {
+                continue
+            }
+            var start = 0
+            return zip(paragraph.verses, pieces).map { verse, piece in
+                let label = verse.isIntro
+                    ? "" : ChapterTextRenderer.verseLabelText(verse.number)
+                defer { start += piece.text.unicodeScalars.count }
+                return ChapterTextRenderer.words(
+                    of: verse.runs, startingAt: start + label.unicodeScalars.count,
+                    in: selection
+                )
+            }
+        }
+        return nil
+    }
+
     func rebuildDisplayToggles() {
         chrome.reloadDisplayToggles(forModule: moduleName)
     }
@@ -2555,6 +2618,29 @@ final class ReadingWorkspaceModel {
             term,
             currentBookName: currentSearchBookName
         )
+        session?.selectedWorkspace = .search
+    }
+
+    /// What the edit menu's Search looks for with `selection` of `text` selected
+    /// (`ReaderTextSelection.current`), or nil when the menu should not offer it.
+    ///
+    /// Nil for a selection outside the chapter, for one with no word in it, and
+    /// for words of more than one verse, which flowing text allows. The index
+    /// has a row per verse, so a phrase that runs from one verse into the next
+    /// is in none of them. A selection that only takes in the next verse's
+    /// number is still one verse's words.
+    func searchInput(forSelection selection: Range<Int>, of text: String) -> String? {
+        let inputs = activePane.selectedWords(selection, of: text)?
+            .compactMap(PSSearchQuery.input(findingWords:)) ?? []
+        return inputs.count == 1 ? inputs[0] : nil
+    }
+
+    /// The edit menu's Search: looks for `input` (`searchInput(forSelection:of:)`)
+    /// in the module of the pane it was selected in, and shows Search.
+    func searchSelection(_ input: String) {
+        savedSearchResultsMode = mode
+        // Directly, as `startStrongsSearch` does: `configure(...)` runs once.
+        session?.search.startTextQuery(input, module: activePane.moduleName)
         session?.selectedWorkspace = .search
     }
 

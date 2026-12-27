@@ -267,6 +267,7 @@
 "SearchResultCountOne" = "1 Result";
 "SearchResultCountTruncatedFormat" = "First %lld Results";
 "SearchCopyVerseButton" = "Copy Verse";
+"ReaderSelectionSearch" = "Search";//in the edit menu of text selected in the reader, beside Copy: searches the app for the selected words.
 "On" = "On";
 "Off" = "Off";
 "SearchStartSearchButton" = "Start Search";

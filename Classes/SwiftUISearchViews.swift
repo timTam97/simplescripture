@@ -44,6 +44,7 @@ struct SearchView: View {
                 prompt: Text("SearchTitle")
             )
             .searchFocused($isSearchFocused)
+            .keepsTabBarWhileSearching()
             .safeAreaInset(edge: .top, spacing: 0) {
                 SearchScopePicker(search: search)
             }
@@ -52,7 +53,18 @@ struct SearchView: View {
             search.searchNow()
         }
         .onChange(of: focusRequest) {
-            isSearchFocused = true
+            // Focused already, the field gains no focus for the change below to
+            // answer. An iPad's tab bar can be tapped with the keyboard up.
+            if isSearchFocused {
+                selectQuery()
+            } else {
+                isSearchFocused = true
+            }
+        }
+        .onChange(of: isSearchFocused) {
+            if isSearchFocused {
+                selectQuery()
+            }
         }
         .task {
             guard !configured else { return }
@@ -64,6 +76,43 @@ struct SearchView: View {
                 restoring: restoredHistoryItem()
             )
         }
+    }
+
+    /// Selects everything in the search field, so that typing replaces it.
+    ///
+    /// On the next main-actor turn, by when a field that is gaining focus is the
+    /// first responder and has put its caret in.
+    ///
+    /// Through UIKit, NOT `searchSelection(_:)`. That binding holds indices into
+    /// the query, and the query is also replaced from outside the field
+    /// (`SearchModel.startTextQuery`, `startStrongsQuery`, `restore`). SwiftUI
+    /// then applies the old indices to the new text and traps. MEASURED (iOS
+    /// 27.3): a 39-character query, then Search on a word selected in the reader,
+    /// crashed in `UISearchTextField.textOnlySelectedRange`.
+    private func selectQuery() {
+        Task { @MainActor in
+            guard let field = UIResponder.currentFirstResponder as? UITextField else { return }
+            field.selectedTextRange = field.textRange(
+                from: field.beginningOfDocument, to: field.endOfDocument
+            )
+        }
+    }
+}
+
+extension View {
+    /// Keeps an iPad's tab bar on screen while this view's search field is in use.
+    ///
+    /// It is in the navigation bar's row there. A search takes that row away with
+    /// the first tap on the field, and does not give it back when the keyboard
+    /// goes: no tab to leave by, no Search tab to tap for the field, and in the
+    /// dictionary no section picker and no module menu. MEASURED (iPadOS 27.3).
+    ///
+    /// Not on an iPhone, whose tab bar is at the bottom and whose field has a
+    /// close button beside it.
+    func keepsTabBarWhileSearching() -> some View {
+        searchPresentationToolbarBehavior(
+            UIDevice.current.userInterfaceIdiom == .pad ? .avoidHidingContent : .automatic
+        )
     }
 }
 

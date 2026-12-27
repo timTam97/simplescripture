@@ -39,6 +39,9 @@ A few numbers have no English word of their own (such as a Greek article) and
 appear only with Numbers or in the interlinear mode. Links inside an entry let you continue your word
 study.
 
+With words selected, a tap anywhere on the page puts the selection away and
+opens nothing. Tap again to open an entry.
+
 ### Interlinear
 
 Choose **Interlinear** in the reader's menu to see the Hebrew, Aramaic or Greek
@@ -76,9 +79,18 @@ paragraphs.
 Choose the Bible or commentary, then build its search index when prompted.
 The index is created on your device from the included text; it is not a download.
 
+To search from the reader, select words in the Bible or commentary and choose
+**Search** in the menu beside Copy. Search opens on the text you were reading
+and looks for those words together, in the whole of it. The menu offers Search
+for words from one verse at a time.
+
 Enter words or a phrase. Search options let you match all words, any word or
 an exact phrase, and narrow the search to the Old Testament, New Testament or
 whole text. Strong's searching is available for the KJV.
+
+To start another search, tap the Search tab again or tap the search field. The
+text in it is selected, so what you type replaces it. To add to it instead, tap
+again past its end.
 
 Open a result to read it in context. The result's copy action copies the
 reference and passage text.

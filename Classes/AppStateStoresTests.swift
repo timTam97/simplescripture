@@ -2115,6 +2115,186 @@ final class AppStateStoresTests: XCTestCase {
         )
     }
 
+    // MARK: Text selected in the reader (issue #11)
+
+    /// The edit menu's Search comes from `buildMenu(with:)` on `UIWindowScene`,
+    /// which has none from UIKit. Two of them would mean UIKit now has one too,
+    /// and that the app's is hiding it.
+    ///
+    /// On the class every scene has, and not a subclass: a scene restored from
+    /// before an update is a plain `UIWindowScene`, and had no Search.
+    @MainActor
+    func testTheWindowSceneAddsSearchToTheEditMenu() throws {
+        var count: UInt32 = 0
+        let methods = try XCTUnwrap(class_copyMethodList(UIWindowScene.self, &count))
+        defer { free(methods) }
+        let own = (0..<Int(count)).filter {
+            method_getName(methods[$0]) == #selector(UIResponder.buildMenu(with:))
+        }
+        XCTAssertEqual(own.count, 1)
+        XCTAssertNotNil(ReaderEditMenu.reading)
+    }
+
+    /// Searching for selected text searches the module it was selected in, all
+    /// of it, for text, whatever Search was last used for. What the user chose
+    /// stays: the match type and Fuzzy on screen, and every saved option.
+    @MainActor
+    func testATextQueryLeavesTheUsersOptionsAlone() async {
+        defaults.set(PSSearchRange.NTRange.rawValue, forKey: Defaults.lastSearchRange)
+        defaults.set(PSSearchType.OrSearch.rawValue, forKey: Defaults.lastSearchType)
+        let saved = SearchOptionsStore(defaults: defaults).snapshot()
+        let collector = ExpressionCollector()
+        let model = strongsLookupModel(recordingInto: collector)
+        model.configure(
+            modules: [
+                SearchModuleChoice(id: "KJV", kind: .bible),
+                SearchModuleChoice(id: "MHCC", kind: .commentary),
+            ],
+            preferredModule: "KJV",
+            currentBookName: "Genesis",
+            restoring: nil
+        )
+        // The searches before it: a Strong's number, then the commentary.
+        model.startStrongsQuery("H430", currentBookName: "Genesis")
+        await collector.wait(forCount: 1, in: self)
+        XCTAssertTrue(model.strongsSearch)
+
+        model.startTextQuery("\"his neighbour\"", module: "MHCC")
+        XCTAssertEqual(model.module, "MHCC")
+        XCTAssertEqual(model.moduleKind, .commentary)
+        await collector.wait(forCount: 2, in: self)
+
+        model.startTextQuery("neighbour", module: "KJV")
+        XCTAssertEqual(model.module, "KJV")
+        XCTAssertEqual(model.moduleKind, .bible)
+        XCTAssertFalse(model.strongsSearch)
+        XCTAssertEqual(model.query, "neighbour")
+        XCTAssertEqual(model.highlightTerms, ["neighbour"])
+        await collector.wait(forCount: 3, in: self)
+
+        XCTAssertEqual(collector.snapshot(), [
+            "KJV|lemmas:((\"H430\" OR \"H0430\"))|0|-",
+            "MHCC|text_norm:\"his neighbour\"|0|-",
+            "KJV|text_norm:\"neighbour\"|0|-",
+        ])
+        XCTAssertEqual(model.range, .AllRange)
+        XCTAssertEqual(model.matchType, .OrSearch)
+        XCTAssertEqual(SearchOptionsStore(defaults: defaults).snapshot(), saved)
+    }
+
+    /// The same, before Search has ever been shown: `configure(...)` runs the
+    /// query it finds waiting.
+    @MainActor
+    func testATextQueryBeforeSearchAppearsRunsWhenItDoes() async {
+        defaults.set(PSSearchRange.NTRange.rawValue, forKey: Defaults.lastSearchRange)
+        let collector = ExpressionCollector()
+        let model = strongsLookupModel(recordingInto: collector)
+        model.startTextQuery("\"his neighbour\"", module: "MHCC")
+        model.configure(
+            modules: [
+                SearchModuleChoice(id: "KJV", kind: .bible),
+                SearchModuleChoice(id: "MHCC", kind: .commentary),
+            ],
+            // The pane the reader is on, which is where the text was selected.
+            preferredModule: "MHCC",
+            currentBookName: "Genesis",
+            restoring: nil
+        )
+        await collector.wait(forCount: 1, in: self)
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(collector.snapshot(), ["MHCC|text_norm:\"his neighbour\"|0|-"])
+    }
+
+    /// A module cannot change while an index is being built, so a query for the
+    /// other one waits for the build, keeps its text, and then runs where it was
+    /// meant to. One for the module being built just waits.
+    @MainActor
+    func testATextQueryForAnotherModuleWaitsForTheIndexBuild() async {
+        for (requested, others) in [("MHCC", []), ("KJV", ["MHCC"])] {
+            let collector = ExpressionCollector()
+            let releaseBuild = DispatchSemaphore(value: 0)
+            let buildStarted = expectation(description: "Index build started")
+            let coordinator = SearchIndexCoordinator(
+                freshnessProvider: { $0 == "MHCC" },
+                buildGate: SearchIndexBuildGate(),
+                buildOperation: { _, _ in
+                    buildStarted.fulfill()
+                    releaseBuild.wait()
+                }
+            )
+            let model = SearchModel(
+                optionsStore: SearchOptionsStore(defaults: defaults),
+                indexCoordinator: coordinator,
+                debounceInterval: 0,
+                featureProvider: { _, _ in false },
+                queryOperation: { module, expression, _, _, _ in
+                    collector.record("\(module)|\(expression)")
+                    return []
+                }
+            )
+            model.configure(
+                modules: [
+                    SearchModuleChoice(id: "KJV", kind: .bible),
+                    SearchModuleChoice(id: "MHCC", kind: .commentary),
+                ],
+                preferredModule: "KJV",
+                currentBookName: "Genesis",
+                restoring: nil
+            )
+            model.startIndexBuild()
+            await fulfillment(of: [buildStarted], timeout: 2)
+
+            // Only the last one asked for counts.
+            for other in others { model.startTextQuery("law", module: other) }
+            model.startTextQuery("neighbour", module: requested)
+            XCTAssertEqual(model.module, "KJV")
+            XCTAssertEqual(coordinator.state, .building(progress: 0))
+            XCTAssertEqual(model.query, "neighbour")
+            XCTAssertEqual(collector.snapshot(), [])
+
+            releaseBuild.signal()
+            await collector.wait(forCount: 1, in: self)
+            XCTAssertEqual(collector.snapshot(), ["\(requested)|text_norm:\"neighbour\""])
+            XCTAssertEqual(model.module, requested)
+        }
+    }
+
+    /// The reader's half: the search is for the pane on screen, and Search is
+    /// shown.
+    @MainActor
+    func testSearchingForASelectionShowsSearchInItsPanesModule() async throws {
+        let collector = ExpressionCollector()
+        let model = strongsLookupModel(recordingInto: collector)
+        model.configure(
+            modules: [
+                SearchModuleChoice(id: "KJV", kind: .bible),
+                SearchModuleChoice(id: "MHCC", kind: .commentary),
+            ],
+            preferredModule: "KJV",
+            currentBookName: "Genesis",
+            restoring: nil
+        )
+        let session = AppSession(selectedWorkspace: .read, search: model,
+                                 dismissKeyboard: {})
+        let workspace = ReadingWorkspaceModel(session: session)
+        XCTAssertEqual(workspace.commentary.moduleName, "MHCC")
+
+        workspace.searchSelection("neighbour")
+        XCTAssertEqual(session.selectedWorkspace, .search)
+        XCTAssertEqual(model.module, "KJV")
+        await collector.wait(forCount: 1, in: self)
+
+        session.selectedWorkspace = .read
+        workspace.mode = .commentary
+        workspace.searchSelection("grace")
+        XCTAssertEqual(session.selectedWorkspace, .search)
+        XCTAssertEqual(model.module, "MHCC")
+        await collector.wait(forCount: 2, in: self)
+        XCTAssertEqual(collector.snapshot(), [
+            "KJV|text_norm:\"neighbour\"|0|-", "MHCC|text_norm:\"grace\"|0|-",
+        ])
+    }
+
     /// A module that genuinely has no Strong's index still clears the mode: once a
     /// module IS resolved and does not advertise Strong's, the mode goes off.
     @MainActor
