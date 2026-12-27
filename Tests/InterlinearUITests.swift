@@ -129,6 +129,29 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(title.label.contains("H430"), title.label)
     }
 
+    /// With text of the verse above them selected, a tap on an original word puts
+    /// the selection away and opens nothing (`ReaderTextSelection`).
+    @MainActor
+    func testATapOnAWordWithTextSelectedOpensNothing() throws {
+        relaunchWithTheWordsShown(at: "Genesis 1", verse: 1)
+        XCTAssertTrue(word(1, 2).waitForExistence(timeout: 10))
+        verseText(1).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.25))
+            .press(forDuration: 1)
+        let copy = app.menuItems["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        // Copy leaves the selection and takes away the menu, which covers the words.
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+
+        let popup = app.descendants(matching: .any)["study.word"].firstMatch
+        tapWord(1, 2)
+        XCTAssertFalse(popup.waitForExistence(timeout: 2),
+                       "The tap that put the selection away opened a word.")
+        tapWord(1, 2)
+        XCTAssertTrue(popup.waitForExistence(timeout: 10),
+                      "The word was dead once the selection was gone.")
+    }
+
     /// A word with no Strong's number has a popup too, of the word alone:
     /// Genesis 1:28's "to them".
     @MainActor

@@ -285,7 +285,11 @@ struct InterlinearWordsView: View {
                     isSearched: InterlinearText.isMarked(word, forSearch: searched),
                     isFlashed: word.id == flashed
                 )
-                    .onTapGesture { pane.openInterlinearWord(word) }
+                    .onTapGesture {
+                        // The verse above it can have text selected.
+                        guard !ReaderTextSelection.isShowing else { return }
+                        pane.openInterlinearWord(word)
+                    }
                     .accessibilityLabel { _ in
                         InterlinearSpokenWord(word: word, script: metrics.script)
                     }
