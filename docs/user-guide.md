@@ -36,6 +36,9 @@ A few numbers have no English word of their own (such as a Greek article) and
 appear only with Numbers. Links inside an entry let you continue your word
 study.
 
+With words selected, a tap anywhere on the page puts the selection away and
+opens nothing. Tap again to open an entry.
+
 Tap a verse number to open its actions, including bookmarking the passage.
 Verse-per-line mode separates the verses; prose mode groups Bible verses into
 paragraphs.

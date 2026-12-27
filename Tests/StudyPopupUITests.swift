@@ -330,64 +330,138 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         tapBetweenLines(nearUpperWord: false)
     }
 
-    /// A tap that puts a text selection away opens no entry, though it lands in
-    /// a space that otherwise belongs to the nearer word. iOS clears a selection
-    /// only for a tap in the text that holds it. With a row per verse, a space in
-    /// another verse still opens its entry; in a flowing paragraph the verses
-    /// are one text.
+    /// A tap with words selected puts the selection away and opens no entry,
+    /// wherever it lands, and the next tap opens one as usual. iOS puts a
+    /// selection away only for a tap on unlinked text in the same `Text`, and
+    /// in Invisible nearly every word is a link.
     @MainActor
-    func testATapThatPutsASelectionAwayOpensNoEntry() {
-        let readerArguments = app.launchArguments + [
-            "-fontNamePreference", "Georgia",
-            "-fontSizePreference", "26",
-        ]
-        let popup = app.descendants(matching: .any)["study.popup"].firstMatch
-        let copy = app.menuItems["Copy"]
-        let beginning = strongsWordLink("pslink://strongsword/H07225")
-        let created = strongsWordLink("pslink://strongsword/H0853/H01254")
-
-        func select(_ word: XCUIElement) {
-            XCTAssertTrue(word.waitForExistence(timeout: 10))
-            word.press(forDuration: 1)
-            XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+    func testATapWithWordsSelectedOnlyPutsTheSelectionAway() {
+        openGenesis1ToSelectText(versePerLine: true)
+        assertATapOnlyPutsTheSelectionAway("a word in the same verse") {
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         }
-        /// The space after "In the beginning", 2 pt from its last letter.
-        func tapSpaceInVerseOne() {
+        assertATapOnlyPutsTheSelectionAway("a word in another verse") {
+            otherVerse
+        }
+        assertATapOnlyPutsTheSelectionAway("the selected word") {
+            created.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
+    }
+
+    /// The same for a tap that lands on no word: in the space beside one, which
+    /// otherwise opens the nearer word's entry, and in the page's margin.
+    @MainActor
+    func testATapOffTheWordsPutsTheSelectionAway() {
+        openGenesis1ToSelectText(versePerLine: true)
+        assertATapOnlyPutsTheSelectionAway("the space after a word") {
             beginning.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
                 .withOffset(CGVector(dx: 2, dy: 0))
-                .tap()
         }
-        func tapSpacePuttingSelectionAway() {
-            tapSpaceInVerseOne()
-            XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "The tap left the edit menu up.")
-            XCTAssertFalse(popup.waitForExistence(timeout: 3),
-                           "The tap that put the selection away opened an entry.")
-            tapSpaceInVerseOne()
-            XCTAssertTrue(popup.waitForExistence(timeout: 10),
-                          "The space opened no entry once the selection was gone.")
+        assertATapOnlyPutsTheSelectionAway("the margin") {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
         }
+    }
 
-        for versePerLine in ["YES", "NO"] {
-            app.launchArguments = readerArguments + ["-vplPreference_KJV", versePerLine]
-            openGenesis1WithStrongsNumbers(shownAs: .invisible)
-            select(created)
-            tapSpacePuttingSelectionAway()
+    /// The same in flowing text, where the verses of a paragraph are one `Text`.
+    @MainActor
+    func testATapWithWordsOfAParagraphSelectedOnlyPutsTheSelectionAway() {
+        openGenesis1ToSelectText(versePerLine: false)
+        assertATapOnlyPutsTheSelectionAway("a word in the same verse") {
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         }
+        assertATapOnlyPutsTheSelectionAway("a word in another verse") {
+            otherVerse
+        }
+        assertATapOnlyPutsTheSelectionAway("the space after a word") {
+            beginning.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: 2, dy: 0))
+        }
+    }
 
-        // A selection in verse 2 leaves verse 1's spaces working.
-        app.launchArguments = readerArguments + ["-vplPreference_KJV", "YES"]
-        openGenesis1WithStrongsNumbers(shownAs: .invisible)
-        select(strongsWordLink("pslink://strongsword/H07307"))
-        tapSpaceInVerseOne()
+    /// A press let go as soon as it has selected a word still ends as a tap. It
+    /// does not put away the selection it made, nor one it made in place of
+    /// another.
+    @MainActor
+    func testAShortPressKeepsTheSelectionItMakes() {
+        openGenesis1ToSelectText(versePerLine: true)
+        XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+        for (place, point) in [
+            ("a word", created.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))),
+            ("a word in another verse", otherVerse),
+        ] {
+            point.press(forDuration: 0.6)
+            XCTAssertTrue(copy.waitForExistence(timeout: 5),
+                          "A short press on \(place) selected nothing.")
+            XCTAssertFalse(copy.waitForNonExistence(timeout: 2),
+                           "A short press on \(place) put its own selection away.")
+            XCTAssertFalse(popup.exists)
+        }
+    }
+
+    /// Only a selection the reader can see takes a tap: not one scrolled off the
+    /// screen after Copy, nor one in the pane that is not showing.
+    @MainActor
+    func testASelectionOutOfSightTakesNoTap() {
+        openGenesis1ToSelectText(versePerLine: true)
+        select(created)
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        dragTheReaderUp(times: 1)
+        XCTAssertLessThan(created.frame.maxY, 0, "The selected word is still on screen.")
+        let word = app.links.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "pslink://strongsword/")
+        ).allElementsBoundByIndex.first { $0.frame.minY > 200 && $0.frame.height < 45 }
+        guard let word else { return XCTFail("No word stands on one line.") }
+        word.tap()
         XCTAssertTrue(popup.waitForExistence(timeout: 10),
-                      "A selection in another verse stopped the space opening its entry.")
+                      "A selection scrolled off the screen took the tap.")
+        closePopup()
+
+        selectReadingMode("Commentary")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            .press(forDuration: 1)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        selectReadingMode("Bible")
+        XCTAssertTrue(word.waitForExistence(timeout: 10))
+        word.tap()
+        XCTAssertTrue(popup.waitForExistence(timeout: 10),
+                      "A selection in the hidden commentary took the tap.")
+    }
+
+    /// With a word of an entry selected, a tap on a cross-link puts the selection
+    /// away and stays on the entry.
+    @MainActor
+    func testATapInAnEntryWithAWordSelectedFollowsNoCrossLink() {
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+        XCTAssertTrue(beginning.waitForExistence(timeout: 10))
+        beginning.tap()
+        let definition = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "firstfruit")
+        ).firstMatch
+        XCTAssertTrue(definition.waitForExistence(timeout: 10))
+        // "firstfruit", on the third of its four lines. A press on the element
+        // goes to the cross-link in it.
+        definition.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.6))
+            .press(forDuration: 1)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        // Copy leaves the selection and takes away the menu, which covers the link.
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+
+        let crossLink = app.links["pslink://lexicon/StrongsRealHebrew?key=07218"]
+        let back = app.buttons["Back"]
+        crossLink.tap()
+        XCTAssertFalse(back.waitForExistence(timeout: 2),
+                       "The tap that put the selection away followed the cross-link.")
+        crossLink.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 10),
+                      "The cross-link was dead once the selection was gone.")
     }
 
     /// Search is offered for the chapter's text and not for a study entry's.
     @MainActor
     func testTextSelectedInAnEntryOffersNoSearch() {
         openGenesis1WithStrongsNumbers(shownAs: .invisible)
-        let beginning = strongsWordLink("pslink://strongsword/H07225")
         XCTAssertTrue(beginning.waitForExistence(timeout: 10))
         beginning.tap()
         let definition = app.staticTexts.matching(
@@ -395,12 +469,67 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         ).firstMatch
         XCTAssertTrue(definition.waitForExistence(timeout: 10))
         definition.press(forDuration: 1)
-        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5),
+        XCTAssertTrue(copy.waitForExistence(timeout: 5),
                       "The long press selected nothing.")
         XCTAssertFalse(app.menuItems["Search"].exists)
     }
 
     // MARK: - Helpers
+
+    private var popup: XCUIElement {
+        app.descendants(matching: .any)["study.popup"].firstMatch
+    }
+    private var copy: XCUIElement { app.menuItems["Copy"] }
+    /// Genesis 1:1's "In the beginning" and "created", and a point on 1:2's
+    /// "Spirit", in a link whose frame spans two lines.
+    private var beginning: XCUIElement { strongsWordLink("pslink://strongsword/H07225") }
+    private var created: XCUIElement { strongsWordLink("pslink://strongsword/H0853/H01254") }
+    private var otherVerse: XCUICoordinate {
+        strongsWordLink("pslink://strongsword/H07307")
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.25))
+    }
+
+    /// Genesis 1 in Invisible, in letters large enough to aim between.
+    @MainActor
+    private func openGenesis1ToSelectText(versePerLine: Bool) {
+        app.launchArguments += [
+            "-fontNamePreference", "Georgia",
+            "-fontSizePreference", "26",
+            "-vplPreference_KJV", versePerLine ? "YES" : "NO",
+        ]
+        openGenesis1WithStrongsNumbers(shownAs: .invisible)
+    }
+
+    @MainActor
+    private func select(_ word: XCUIElement) {
+        XCTAssertTrue(word.waitForExistence(timeout: 10))
+        word.press(forDuration: 1)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+    }
+
+    /// Selects "created", taps `point` and expects no entry; then taps a word and
+    /// expects its entry, which is closed again.
+    @MainActor
+    private func assertATapOnlyPutsTheSelectionAway(
+        _ place: String, at point: () -> XCUICoordinate
+    ) {
+        select(created)
+        point().tap()
+        XCTAssertFalse(popup.waitForExistence(timeout: 2),
+                       "A tap on \(place) with a word selected opened an entry.")
+        XCTAssertFalse(copy.exists, "A tap on \(place) left the edit menu up.")
+        beginning.tap()
+        XCTAssertTrue(popup.waitForExistence(timeout: 10),
+                      "A tap on \(place) left the selection, which took the next tap.")
+        closePopup()
+    }
+
+    /// Taps the page above the half-height sheet.
+    @MainActor
+    private func closePopup() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5), "The popup did not close.")
+    }
 
     /// What `openGenesis1WithStrongsNumbers` shows, each a full set of the
     /// three keys `StrongsDisplay` reads.
