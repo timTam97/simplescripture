@@ -16,8 +16,8 @@
 //  - Navigation and workspace controls stay visible while reading.
 //
 //  The display toggles are PER-MODULE and gated on the BAKED feature set — see
-//  `ReaderDisplayToggle.toggles(forModule:store:)`, a pure function so the
-//  six-rows-for-KJV / zero-rows-for-MHCC contract is assertable without the
+//  `ReaderDisplayToggle.toggles(forModule:store:hasInterlinear:)`, pure so the
+//  seven-rows-for-KJV / zero-rows-for-MHCC contract is assertable without the
 //  simulator. It writes `"<pref>_<ModuleName>"` keys (persisted).
 //
 
@@ -50,8 +50,8 @@ struct ReaderDisplayToggle: Identifiable, Equatable {
     }
 
     /// Stable identity for `ForEach`, and the accessibility-identifier suffix
-    /// ("strongs", "morph", "headings", "footnotes", "xref", "redLetter", "vpl")
-    /// the XCUITests look for.
+    /// ("strongs", "morph", "headings", "footnotes", "xref", "redLetter", "vpl",
+    /// "interlinear") the XCUITests look for.
     let id: String
     /// The localization KEY, resolved by the view. Kept as a key rather than a
     /// resolved string so this stays a pure value type.
@@ -78,13 +78,18 @@ struct ReaderDisplayToggle: Identifiable, Equatable {
     /// not just `Feature=` lines — which is why KJV earns Footnotes / Headings /
     /// RedLetter despite declaring only `Feature=StrongsNumbers`.
     ///
-    /// **KJV yields six rows, not seven**: it has no `OSISScripref` filter and no
-    /// `Feature=Scripref`, so there is no Cross-references row. MHCC yields
+    /// **KJV yields seven rows, not eight**: it has no `OSISScripref` filter and
+    /// no `Feature=Scripref`, so there is no Cross-references row. MHCC yields
     /// **zero** rows and the caller hides the control rather than presenting an
     /// empty menu.
+    ///
+    /// `hasInterlinear` is whether the module's original words are at hand
+    /// (`PSInterlinearStore.hasModule`). They are in a file of their own, which
+    /// the baked feature set knows nothing about.
     static func toggles(
         forModule moduleName: String?,
-        store: PSContentStore?
+        store: PSContentStore?,
+        hasInterlinear: Bool
     ) -> [ReaderDisplayToggle] {
         guard let moduleName, let store else { return [] }
 
@@ -159,6 +164,15 @@ struct ReaderDisplayToggle: Identifiable, Equatable {
                 )
             )
         }
+        if hasInterlinear {
+            toggles.append(
+                ReaderDisplayToggle(
+                    id: "interlinear",
+                    titleKey: "PreferencesInterlinearTitle",
+                    preference: Defaults.interlinearPreference
+                )
+            )
+        }
         return toggles
     }
 }
@@ -199,15 +213,26 @@ final class ReaderChromeModel {
         isBibleTab ? "bible" : "commentary"
     }
 
+    /// Whether a row can be used now. Verse Per Line cannot while Interlinear is
+    /// on, which gives every verse a row whatever Verse Per Line says. Its saved
+    /// value is left as it is and shown, and applies again when Interlinear goes
+    /// off.
+    func isEnabled(_ toggle: ReaderDisplayToggle) -> Bool {
+        toggle.preference != Defaults.vplPreference
+            || displayToggleValues["interlinear"] != true
+    }
+
     /// Rebuilds the toggle rows and their current values for `moduleName`.
     func reloadDisplayToggles(
         forModule moduleName: String?,
         store: PSContentStore? = PSContentStore.shared,
+        interlinearStore: PSInterlinearStore? = PSInterlinearStore.shared,
         defaults: UserDefaults = .standard
     ) {
         displayToggles = ReaderDisplayToggle.toggles(
             forModule: moduleName,
-            store: store
+            store: store,
+            hasInterlinear: interlinearStore?.hasModule(moduleName) ?? false
         )
         guard let moduleName else {
             displayToggleValues = [:]
@@ -623,6 +648,7 @@ struct ReaderScreen: View {
                 .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
                 .sheet(item: $reading.studyPopup) { popup in
                     StudyPopupSheet(
+                        word: popup.word,
                         entries: popup.entries,
                         initial: popup.initial,
                         findAllOccurrences: reading.startStrongsSearch
@@ -643,6 +669,13 @@ struct ReaderScreen: View {
                     }
                     Button("VerseContextualMenuCommentary") {
                         reading.showInCommentary(verse: target.verse)
+                    }
+                    if let original = reading.originalText(for: target) {
+                        Button(original.script == .hebrew
+                            ? "VerseContextualMenuCopyHebrew"
+                            : "VerseContextualMenuCopyGreek") {
+                            UIPasteboard.general.string = original.text
+                        }
                     }
                     Button("Cancel", role: .cancel) {}
                 }
@@ -945,6 +978,7 @@ private struct ReaderDisplayToggleButton: View {
                 Text(LocalizedStringKey(toggle.titleKey))
             }
         }
+        .disabled(!chrome.isEnabled(toggle))
         .accessibilityIdentifier(
             "\(chrome.identifierPrefix).\(toggle.id)"
         )

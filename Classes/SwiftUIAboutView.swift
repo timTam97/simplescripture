@@ -71,6 +71,13 @@ struct AboutNotice: Identifiable {
         id: "cc-by-sa", title: "AboutCCTitle", subtitle: "AboutCCSubtitle",
         resource: "CC-BY-SA-3.0"
     )
+    /// The Hebrew and Greek words of the interlinear mode. Not one of `modules`:
+    /// those are the converted SWORD modules, each checked against its version in
+    /// the content store.
+    static let interlinear = AboutNotice(
+        id: "STEPBible", title: "AboutSTEPBibleTitle",
+        subtitle: "AboutSTEPBibleSubtitle", resource: "STEPBible"
+    )
     static let modules: [AboutNotice] = [
         AboutNotice(
             id: "KJV", title: "AboutKJVTitle", subtitle: "AboutKJVSubtitle",
@@ -103,7 +110,7 @@ struct AboutNotice: Identifiable {
             resource: "EzraSIL", version: "2.51"
         ),
     ]
-    static let all = [application, gpl, creativeCommons] + modules + fonts
+    static let all = [application, gpl, creativeCommons, interlinear] + modules + fonts
 }
 
 struct AboutView: View {
@@ -207,7 +214,10 @@ private struct AboutAcknowledgementsView: View {
             } header: {
                 Text("AboutApplicationSection")
             }
-            AboutComponentSection(title: "AboutTextsSection", notices: AboutNotice.modules)
+            AboutComponentSection(
+                title: "AboutTextsSection",
+                notices: AboutNotice.modules + [.interlinear]
+            )
             AboutComponentSection(title: "AboutFontsSection", notices: AboutNotice.fonts)
             Section {
                 AboutNoticeRow(notice: .creativeCommons)

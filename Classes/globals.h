@@ -185,6 +185,7 @@ typedef enum {
 #define DefaultsHeadingsPreference					@"headingsPreference"
 #define DefaultsRedLetterPreference					@"redLetterPreference"
 #define DefaultsVPLPreference						@"vplPreference"
+#define DefaultsInterlinearPreference				@"interlinearPreference"
 #define DefaultsGreekAccentsPreference				@"greekAccentsPreference"
 #define DefaultsHVPPreference						@"hvpPreference"
 #define DefaultsHebrewCantillationPreference		@"hebrewCantillationPreference"

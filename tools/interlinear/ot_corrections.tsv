@@ -1,0 +1,311 @@
+# Corrections to the Hebrew and Aramaic of STEPBible's TAHOT, applied by build_interlinear.py.
+#
+# Columns, divided by tabs:
+#
+#   row   verse   Hebrew   transliteration   gloss   Strong's   grammar
+#
+# The row is TAHOT's own (`Gen.25.15#01` is row 1 of Gen.25.15). An empty column keeps what
+# the row has. The verse is the KJV's, where that is another; 0 is a Psalm's title. The
+# transliteration is written as the app shows it, the other columns as TAHOT writes them.
+# Strong's here is the word's only link: the numbers TAHOT lists beside it are not used.
+# A row with a letter after it (`#14a`) is a word to add after that row.
+
+# ---- Words that stand in another verse of the KJV
+
+1Sa.19.1#12	2
+1Sa.19.1#13	2
+1Sa.19.1#14	2
+1Sa.19.1#15	2
+1Sa.19.1#16	2
+1Sa.19.1#17	2
+Psa.18.1#01	0
+
+# ---- The Hebrew the KJV translates, which TAHOT gives as another edition's reading:
+#      Hadar, "of the earth", "of red wine", "thou shalt not see"
+
+Gen.25.15#01		חֲדַ֣ר		Hadar	{H2316}
+Pro.8.16#07		אָֽרֶץ\׃		[the] earth	{H0776G}\H9016	HNcfsa
+Isa.27.2#04		חֶ֖מֶר		wine	{H2561}
+Zep.3.15#11		תִֽרְאִ֥י		you will see	{H7200G}
+
+# ---- Words TAHOT has in the next verse only, for the mules: the KJV has "two hundred forty
+#      and five" singers too
+
+Neh.7.67#14a		וְ/אַרְבָּעִ֥ים		and/ forty	H9002/{H0705}	HC/Acmpa
+Neh.7.67#14b		וַ/חֲמִשָּֽׁה\׃		and/ five	H9002/{H2568}\H9016	HC/Acbsa
+
+# ---- Slips in the Hebrew
+
+2Ki.15.2#15		מִ/ירוּשָׁלִָֽם\׃
+2Ki.24.8#16		מִ/ירוּשָׁלִָֽם\׃
+Deu.21.18#13		וְ/יִסְּר֣וּ
+Job.11.3#03		יַחֲרִ֑ישׁוּ
+
+# ---- Letters whose vowel or sheva is missing in TAHOT
+
+Exo.14.5#13		וַ/יֹּֽאמְרוּ֙
+Deu.12.3#03		מִזְבְּחֹתָ֗/ם
+Jdg.7.20#09		שְׂמֹאולָ/ם֙
+Jdg.8.18#11		וַֽ/יֹּאמְרוּ֙
+2Ki.18.27#25		מֵימֵ֥י/ /רַגְלֵי/הֶ֖ם
+1Ch.29.29#05		וְ/הָ/אַחֲרֹנִ֑ים
+Est.4.11#36		נִקְרֵ֙אתִי֙
+Job.22.21#04		וּ/שְׁלָם
+Pro.12.24#04		וּ֝/רְמִיָּ֗ה
+Pro.15.3#07		וְ/טוֹבִֽים\׃
+Pro.19.4#06		מֵ/רֵעֵ֥/הוּ
+Pro.19.11#05		וְ֝/תִפְאַרְתּ֗/וֹ
+Isa.13.22#03		בְּ/אַלְמְנוֹתָ֔י/ו	be’almenotav
+Isa.32.9#07		בֹּֽטְח֔וֹת
+Jer.6.1#03		בִנְיָמִ֗ן
+Jer.28.3#16		נְבוּכַדְנֶאצַּ֤ר
+Lam.4.4#05		חִכּ֖/וֹ
+Ezk.31.18#25		הֲמוֹנ֔/וֹ
+Ezk.32.32#15		הֲמוֹנ֔/וֹ
+Dan.2.39#05		אֲרַ֣ע
+Dan.5.6#05		וְ/רַעְיֹנֹ֖/הִי
+Amo.6.2#10		פְּלִשְׁתִּ֗ים
+Amo.9.4#05		אֹֽיְבֵי/הֶ֔ם
+Zec.14.3#07		הִֽלָּחֲמ֖/וֹ
+
+# ---- Transliterations
+
+Gen.43.29#18			yochnekha
+Exo.20.3#07			panai
+Lev.25.6#10			uletoshavekha
+Deu.5.7#07			panai
+1Sa.6.4#12			techorei
+2Ki.4.7#12			nishyekh
+2Ch.24.27#02			yirev
+Ezr.4.15#29			hochorvat
+Est.9.19#04			haperazim
+Psa.30.3#07			miyordi
+Psa.38.20#07			rodfi
+Pro.22.14#07			yipol
+Sng.5.11#04			kevutzotav
+Isa.26.20#12			ya’avor
+Isa.30.19#10			yochnekha
+Isa.40.12#08			vekhal
+Ezk.24.2#03			ketov
+Ezk.43.16#01			veha’ari’el
+Ezk.45.1#01			uvehapilekhem
+Dan.2.33#05			minehein
+Dan.5.21#08			shaviv
+Dan.11.34#01			uvehikashelam
+Nam.1.3#04			ugedol
+
+# ---- Strong's numbers: TAHOT lists beside these words the number of another word of the
+#      verse, which the KJV has (at Judges 11:27 the KJV module's own slip). They keep their own;
+#      the last two have the KJV's.
+
+Gen.21.29#05					{H4100}
+Exo.10.4#02					{H0518B}\H9014
+Jdg.10.14#07					H9003/{H9038}
+Jdg.11.27#05					H9002/{H0859A}
+1Sa.28.8#17					{H4994}
+1Ch.12.19#03					{H5921A}\H9014
+1Ch.12.19#08					{H5921A}\H9014
+1Ch.12.19#11					H9002/{H3808}
+1Ch.12.21#10					{H3605}/H9028
+Ecc.9.12#22					{H5921A}/H9038
+Jer.51.3#09					H9002/{H0408}\H9014
+Dan.4.22#02					{H1932}
+Dan.5.13#11					{H1932}
+1Ch.2.52#09					H9009/{H2679}\H9016
+Jer.6.29#03					H9006/{H0784}/ /{H8552}	HR/Ncbsa//Vqp3ms
+
+# ---- Strong's numbers: the verse has a word of this number and a word of the number the KJV
+#      gives this one, so the KJV's own number for the word has to be said here
+
+Gen.40.21#04					H9009/{H8248}
+Gen.43.32#21					H9005/{H4714}\H9016
+Exo.2.9#18					H9001/{H5134}/H9033\H9016
+Exo.32.18#11					{H6031}
+Lev.11.43#09					{H2933}
+Lev.12.4#07					{H2893}
+Lev.24.6#04					{H4634}
+Lev.24.10#04					{H3482}
+Lev.24.10#15					H9009/{H3482}
+Num.10.32#12					H9001/{H2895}
+Num.23.8#02					{H5344}
+Num.23.25#08					{H5344}/H9033
+Num.34.4#05					H9005/{H4608}
+Jdg.5.30#06					{H7361}
+Jdg.20.35#10					H9003/{H1145}
+Jdg.20.36#10					H9005/{H1145}
+1Sa.7.6#20					H9003/{H4708}\H9016
+1Sa.13.20#08					{H4282}/H9023
+2Sa.23.18#08					H9009/{H7992}	HTd/Acbsa
+1Ki.7.17#01					{H7638}
+2Ki.12.12#18					H9005/{H2394}\H9016
+1Ch.2.42#11					{H4762}
+Ezr.4.21#13					{H2941}/H9010
+Ezr.6.14#14					{H2941}
+Neh.10.36#08					{H1062}
+Est.1.19#04					{H2895}
+Psa.132.16#05					{H7444}
+Pro.3.14#04					H9006/{H5505}\H9014
+Pro.23.24#01					{H1524}
+Pro.30.29#06					{H2895}
+Ecc.4.11#09					{H3179}\H9016
+Isa.19.11#06					{H3289}
+Isa.28.28#06					{H0156}
+Isa.29.7#12					{H6638}/H9034
+Jer.3.19#12					{H6635}
+Jer.36.26#06					H9009/{H4429}
+Jer.40.15#25					{H3064}
+Jer.41.1#26					H9003/{H4708}\H9016
+Jer.44.14#28					{H6405}\H9016\ \H9018
+Ezk.21.11#10					{H4178}
+Dan.2.6#12					{H3861}
+Dan.2.9#19					{H3861}
+Dan.4.27#01					{H3861}
+Hos.4.18#06				give	{H3051}
+
+# ---- את, the mark of the object or "with"
+
+Gen.49.25#04				and/ with	H9002/{H0854}	HC/R
+1Ch.2.18#05					{H0854}\H9014	HR
+Isa.8.6#12					{H0854}\H9014	HR
+Ezk.16.22#01					H9002/{H0854}	HC/R
+Mic.3.8#05					{H0854}\H9014	HR
+Zep.3.19#03					{H0854}\H9014	HR
+2Ch.23.1#18				and/ <obj.>
+2Ch.23.1#22				and/ <obj.>
+
+# ---- Glosses. In all but the last the grammar and the KJV both have another person: "thou
+#      shalt endamage", "thy gentleness hath made me great".
+
+Gen.41.38#05				¿/ will we find
+Jdg.5.26#03				she stretched out
+2Sa.17.12#16				it will be left
+Ezr.4.13#19				you will injure
+Job.38.34#06				it may cover/ you
+Psa.18.35#08				it has made great/ me
+Pro.5.6#04				you should make level
+Pro.5.6#08				you know
+Pro.7.25#07				you go astray
+Pro.8.3#07				she cries aloud
+Jer.38.17#19				and/ it will live
+Jer.38.23#21				you will burn
+Lam.3.17#01				and/ you have excluded
+Ezk.47.18#17				you will measure
+
+# ---- Glosses: slips of the pen, and some that do not fit the word's parsing or number, or
+#      the KJV ("draw near", "a perfect lot", "as a flood")
+
+Lev.12.2#15				menstruous impurity of
+Num.5.21#14				and/ into/ an oath
+Jdg.19.8#12				and/ they delayed
+1Sa.14.41#08				a perfect [lot]
+Job.40.2#07				let him answer/ it
+Pro.3.11#07				you loathe
+Ecc.3.1#03				and/ a time
+Jer.6.25#05				may not
+Jer.42.18#22				<into>/ a curse
+Jer.44.12#28				<into>/ a curse
+Jer.48.5#11				[the] cry of
+Ezk.9.1#06				bring near
+Ezk.13.18#25				of/ yourselves
+Ezk.32.20#07				draw down
+Hos.8.14#15				fortresses/ its
+Amo.8.8#11				like the/ River
+Amo.9.6#07				he has founded/ it
+
+# ---- Person, gender and number of a verb, where the gloss and the KJV show TAHOT's to be
+#      another. Most are forms that two persons share: תלך is "you will go" and "she will go".
+
+Gen.24.55#11						HVqi3fs
+Ezr.6.4#14						AVui3fs
+Neh.4.5#08						HVNj3fs
+Neh.4.6#04						Hc/VNw3fs
+Psa.35.9#02						HVqi3fs
+Psa.49.19#01						HVqi3fs
+Psa.50.19#05						HVhi3fs
+Psa.52.2#02						HVqi3fs
+Psa.68.23#02						HVqj3fs
+Psa.69.29#06						HVpi3fs/Sp1bs
+Psa.69.31#01						HC/Vqu3fs
+Pro.14.3#07						HVqi3fs/Sp3mp
+Dan.2.39#02						AVqi3fs
+Dan.2.44#17						AVui3fs
+Dan.2.44#24						AVqi3fs
+Dan.6.8#15						AVqi3fs
+Dan.6.12#40						AVqi3fs
+Dan.6.17#15						AVqi3fs
+Dan.7.23#10						AVqi3fs
+Amo.4.7#26						HVhi3fs
+Amo.9.10#08						HVhi3fs
+Amo.9.10#09						HC/Vhu3fs
+Mic.5.9#01						HVqj3fs
+Mic.7.10#03						HC/Vpu3fs/Sp3fs
+Hab.3.17#04						HVqi3fs
+Psa.10.17#07						HVhi2ms
+Psa.51.12#07						HVqi2ms/Sp1bs
+Psa.91.12#05						HVqi2ms
+Ezk.26.14#08						HVNi2ms
+Dan.2.24#21						AVhi2ms
+1Sa.14.27#22						Hc/Vqw3fp
+Ezk.6.6#06						HVqi3fp
+Ezk.35.9#06						HVqi3fp
+Job.19.15#05						HVqi3fp/Sp1bs
+Jer.2.19#04						HVhi3fp/Sp2fs
+Ezk.37.7#09						Hc/Vqw3fp
+Jer.44.25#10						Hc/Vpw2fp
+Jer.44.25#28						HVhi2fp
+Jer.44.25#32						HVqi2fp
+Ezk.16.55#12						HVqi2fp
+Jer.2.20#03						HVqp1cs
+Jer.2.20#05						HVpp1cs
+Jer.6.2#03						HVqp1cs
+Jer.3.6#23						Hc/Vqw3fs
+Ezk.16.34#16						Hc/Vqw2fs
+Pro.21.26#03						HVtp3ms
+Pro.27.15#07						HVDp3fs
+Ezk.28.16#10						Hc/Vpw1cs/Sp2ms
+
+# ---- Other grammar: endings of the wrong person or gender, an article that is not in the
+#      word or is not counted, a singular or plural
+
+Num.31.49#14						HRd/Sp1bp
+Jos.22.17#09						HRd/Sp3ms
+2Sa.6.21#10						HR/Ncmsc/Sp2fs
+Ezk.7.21#08						Hc/Vpq3cp/Sp3ms
+Jos.17.1#13						HTd/Ngmsa
+2Ki.7.12#23						HRd/Ncmsa
+2Ki.10.12#09						HRd/Ncbsa
+2Ki.17.16#09						HNcfsa
+Pro.3.34#05						HC/R/Aampa
+Isa.44.24#17				from/ with/ myself		HR/R/Sp1bs
+
+# ---- Verb forms parsed as another form, though the gloss mostly has the right one: "he has
+#      tested me", "and appoint", "rising early and speaking" (as "and sending" elsewhere)
+
+Gen.17.10#10						HVNaa
+Exo.12.48#08						HVNaa
+Num.16.38#06					H9001/{H6213H}	Hc/Vqq3cp
+2Ch.28.19#14					{H4604}	HNcmsa
+Neh.7.3#16					H9002/{H5975H}	HC/Vhaa
+Job.23.10#05						HVqp3ms/Sp1bs
+Isa.23.13#13						HVpp3cp
+Jer.7.13#13						HC/Vpaa
+Jer.8.15#01						HVpaa
+Jer.25.3#24						HC/Vpaa
+Jer.32.33#06						HC/Vpaa
+Jer.32.33#09						HC/Vpaa
+Jer.35.14#28						HC/Vpaa
+Jol.1.11#01						HVhv2mp
+Jol.1.11#03						HVhv2mp
+
+# ---- Names parsed as common nouns
+
+1Sa.23.28#14						HNpl
+2Ch.20.26#05						HNpl
+2Ch.20.26#19						HNpl
+2Ch.33.19#21						HNpm
+Neh.7.57#07						HNpm
+Psa.39.0#02						HR/Npm
+Psa.62.0#03						HNpm
+Psa.77.0#03						HNpm
+Pro.30.1#10						HC/Npm
+Jer.48.41#02						HTd/Npl

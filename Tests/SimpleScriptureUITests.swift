@@ -20,6 +20,14 @@ import XCTest
 class SimpleScriptureUITestCase: XCTestCase {
     var app: XCUIApplication!
 
+    /// Whether the app is launched on whatever Interlinear setting its container
+    /// has. Every other class has it off, by launch argument: with the original
+    /// words shown every verse is a row of its own and Verse Per Line has no say,
+    /// so a test that brings its layout with `-vplPreference_KJV` alone would not
+    /// get it on a container left with the mode on. An argument writes nothing,
+    /// and hides the app's own writes, so the class that taps the row opts out.
+    var launchesOnSavedInterlinear: Bool { false }
+
     /// The link a word carries in Underlined Words or Invisible. Its identifier is
     /// its `pslink://strongsword/…` URL with the word's place in the chapter as a
     /// query (`?at=n`), so a word is found by the numbers it opens.
@@ -38,6 +46,9 @@ class SimpleScriptureUITestCase: XCTestCase {
             "-AppleLocale", "en_US",
             "-librarySectionPreference", "bookmarks",
         ]
+        if !launchesOnSavedInterlinear {
+            app.launchArguments += ["-interlinearPreference_KJV", "NO"]
+        }
         app.launch()
 
         XCTAssertTrue(
@@ -311,5 +322,137 @@ class SimpleScriptureUITestCase: XCTestCase {
             "Missing library section \(label)"
         )
         option.tap()
+    }
+
+    /// The reader's verse numbers and where each is drawn, top to bottom.
+    ///
+    /// From ONE snapshot of the hierarchy, so the frames belong to the same
+    /// instant. Asking each link for its frame is a query apiece, and a reader
+    /// that is still settling moves between them.
+    @MainActor
+    func verseNumbersInTheReader() throws -> [(verse: Int, frame: CGRect)] {
+        let prefix = "pslink://versemenu/"
+        var found: [(verse: Int, frame: CGRect)] = []
+        func collect(_ element: XCUIElementSnapshot) {
+            if element.elementType == .link, element.identifier.hasPrefix(prefix),
+               let verse = Int(element.identifier.dropFirst(prefix.count)) {
+                found.append((verse: verse, frame: element.frame))
+            }
+            element.children.forEach(collect)
+        }
+        collect(try app.snapshot())
+        return found.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// The first verse number inside the reading area, and where it is, once
+    /// the reader has come to rest: two looks half a second apart that agree.
+    ///
+    /// The reading area starts under the navigation bar. The scroll view itself
+    /// runs to the top of the screen, so a row scrolled part-way out still has
+    /// its number in the hierarchy, above that line.
+    @MainActor
+    func verseAtTheTopOfTheReader(
+        timeout: TimeInterval = 10
+    ) throws -> (verse: Int, origin: CGPoint)? {
+        var last: (verse: Int, origin: CGPoint)?
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            let top = app.navigationBars.firstMatch.frame.maxY
+            let first = try verseNumbersInTheReader()
+                .first { $0.frame.minY >= top - 1 }
+                .map { (verse: $0.verse, origin: $0.frame.origin) }
+            if let first, let last, first.verse == last.verse,
+               abs(first.origin.x - last.origin.x) <= 0.5,
+               abs(first.origin.y - last.origin.y) <= 0.5 {
+                return first
+            }
+            last = first
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Makes a bookmark folder in the Library, which must be showing its
+    /// Bookmarks. `colour` is the highlight its bookmarks give their verses, by
+    /// the name of its swatch (`#FF0000`).
+    @MainActor
+    func createFolder(named name: String, colour: String? = nil) {
+        app.buttons["bookmarks.add-folder"].tap()
+        let field = app.textFields["bookmarks.folder-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(name)
+
+        // Commit the field before tapping Save, and verify the commit landed.
+        //
+        // Without it the folder is created under a TRUNCATED name (typing
+        // "UI Drag B" persisted "UI Drag ", on every run): a SwiftUI `TextField`'s
+        // binding is not necessarily current for the final keystroke until the
+        // field commits, and tapping Save takes focus in the same beat.
+        // `XCUIElement.value` is NOT a usable check — it reported the full text
+        // while the app saved the prefix. Typing the newline commits the field;
+        // the row assertion below reads the name back from the app's own list.
+        field.typeText("\n")
+
+        if let colour {
+            let swatch = app.buttons[colour]
+            XCTAssertTrue(swatch.waitForExistence(timeout: 5),
+                          "The folder editor offers no \(colour).")
+            swatch.tap()
+        }
+        app.buttons["bookmarks.folder-save"].tap()
+        XCTAssertTrue(
+            app.buttons[name].waitForExistence(timeout: 5),
+            "The folder was not created as \"\(name)\" — check for a truncated "
+                + "name in PSBookmarks.plist."
+        )
+    }
+
+    /// Deletes leftover test folders, matched by **prefix** rather than by exact
+    /// name, so a folder saved under a slightly different name cannot accumulate in
+    /// `PSBookmarks.plist` and later trip the store's duplicate-name guard.
+    @MainActor
+    func deleteFoldersIfPresent(withPrefix prefix: String) {
+        let matches = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", prefix)
+        )
+        // Bounded rather than `while`: a row that will not delete would
+        // otherwise spin here until the test times out with no diagnosis.
+        for _ in 0..<8 {
+            let row = matches.firstMatch
+            guard row.waitForExistence(timeout: 1) else { return }
+            row.swipeLeft()
+
+            let deleteAction = app.buttons["Delete"].firstMatch
+            guard deleteAction.waitForExistence(timeout: 2) else { return }
+            deleteAction.tap()
+
+            let confirmation = app.buttons["Delete"].firstMatch
+            guard confirmation.waitForExistence(timeout: 2) else { return }
+            confirmation.tap()
+            _ = row.waitForNonExistence(timeout: 5)
+        }
+    }
+
+    /// Turns the device and waits for the reader to have turned with it.
+    @MainActor
+    func turnTheDevice(to orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        let reader = app.descendants(matching: .any)
+            .matching(identifier: "reading.chapter-content").firstMatch
+        let turned = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                guard reader.exists else { return false }
+                let frame = reader.frame
+                return orientation.isLandscape
+                    ? frame.width > frame.height
+                    : frame.height > frame.width
+            },
+            object: nil
+        )
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [turned], timeout: 10), .completed,
+            "The reader did not turn with the device."
+        )
     }
 }

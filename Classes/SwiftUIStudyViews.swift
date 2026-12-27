@@ -18,26 +18,34 @@ import UIKit
 /// The Strong's / morph / footnote / lexicon sheet: an accent rail, the lemma as
 /// the hero in its own script font, the reference demoted to a subtitle, and the
 /// definition below over frosted material.
+///
+/// For a word tapped in the interlinear mode the word itself comes first, as it
+/// is written in the verse, and its entry follows on the same page (`wordPage`).
 struct StudyPopupSheet: View {
+    /// The original word tapped in the interlinear mode, nil otherwise.
+    let word: TappedOriginalWord?
     /// The entries the reader opened, one per Strong's number of the word
-    /// tapped (`StudyPopup`). Usually one.
+    /// tapped (`StudyPopup`). Usually one, and none only with a `word`.
     let entries: [PSInfoPopupContent]
     let findAllOccurrences: (String) -> Void
 
     /// Which of `entries` is chosen. Choosing another starts its own trail.
     @State private var selected: Int
 
-    init(entries: [PSInfoPopupContent],
+    init(word: TappedOriginalWord? = nil,
+         entries: [PSInfoPopupContent],
          initial: Int = 0,
          findAllOccurrences: @escaping (String) -> Void) {
+        self.word = word
         self.entries = entries
         self.findAllOccurrences = findAllOccurrences
         _selected = State(initialValue: entries.indices.contains(initial) ? initial : 0)
     }
 
-    /// The chosen entry the reader opened, before any cross-link.
-    private var content: PSInfoPopupContent {
-        entries[selected]
+    /// The chosen entry the reader opened, before any cross-link. nil for an
+    /// original word with no entry.
+    private var content: PSInfoPopupContent? {
+        entries.indices.contains(selected) ? entries[selected] : nil
     }
 
     /// Cross-links followed from the entry the reader opened, innermost last.
@@ -51,53 +59,75 @@ struct StudyPopupSheet: View {
     @State private var trail: [PSInfoPopupContent] = []
 
     /// What is actually on screen: the deepest cross-link followed, or the entry the
-    /// reader opened.
-    private var current: PSInfoPopupContent {
+    /// reader opened. nil for an original word with no entry.
+    private var current: PSInfoPopupContent? {
         trail.last ?? content
+    }
+
+    /// The height of an original word's page, the tallest it has been at this
+    /// width: another of its numbers must not pull the sheet, and the picker with
+    /// it, down.
+    @State private var wordPageHeight: CGFloat = 0
+    @State private var wordPageWidth: CGFloat = 0
+    /// 0 until the row has been shown, and kept when the number chosen has none,
+    /// for the same reason.
+    @State private var findAllHeight: CGFloat = 0
+    /// The sheet's height when it was first laid out, which is `.medium`'s.
+    @State private var mediumHeight: CGFloat?
+    @State private var hasFollowedLink = false
+
+    /// An original word opens a sheet only as tall as it needs, where that is less
+    /// than half the page. A word with no entry is four lines, and on an iPad most
+    /// entries leave half of a half-height sheet empty, over the verse the word was
+    /// tapped in. A followed link brings the usual heights back for good.
+    ///
+    /// The first layout, at `.medium`, is what measures both, and it is over before
+    /// the sheet comes up: it opens at its fitted height with no step on the way
+    /// (MEASURED, iOS 27.3, iPad Pro 11-inch, from a screen recording).
+    private var detents: Set<PresentationDetent> {
+        let needed = wordPageHeight + findAllHeight
+        guard word != nil, !hasFollowedLink, wordPageHeight > 0,
+              let mediumHeight, needed < mediumHeight else {
+            return [.medium, .large]
+        }
+        return [.height(needed), .large]
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if entries.count > 1 {
-                numberPicker
+            // An entry reached by a cross-link is another word's: the original
+            // word leaves with the entry that was about it, and Back brings both
+            // back. Left above it, its gloss and parsing would read as the other
+            // word's.
+            if let word, trail.isEmpty {
+                wordPage(word)
+            } else if let current {
+                entryPage(current)
             }
-            if !trail.isEmpty {
-                backBar
-            }
-            if current.isStrongsEntry {
-                StudyPopupHeader(content: current)
-            }
-            EntryTextView(
-                // Parsed ONCE, on the content object that owns the HTML; building it here
-                // would re-run the scanner on every body evaluation.
-                document: current.entryDocument,
-                openLink: follow,
-                // A non-Strong's entry has no header to sit under, so it gets top padding.
-                topInset: current.isStrongsEntry ? 0 : 20,
-                // The Strong's definition uses the system face; footnotes and morph
-                // entries use the user's chosen font.
-                usesSystemFace: current.isStrongsEntry
-            )
-            // `current` changes identity when a cross-link is followed or another
-            // number is chosen, which resets the entry's scroll offset. Without this
-            // the new definition opens scrolled to wherever the previous one sat.
-            .id(current.reference ?? "root-\(selected)-\(trail.count)")
-            if let searchTerm = current.searchTerm {
-                Divider()
-                Button {
-                    findAllOccurrences(searchTerm)
-                } label: {
-                    Label("StrongsSearchFindAll", systemImage: "magnifyingglass")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
+            if let searchTerm = current?.searchTerm {
+                VStack(spacing: 0) {
+                    Divider()
+                    Button {
+                        findAllOccurrences(searchTerm)
+                    } label: {
+                        Label("StrongsSearchFindAll", systemImage: "magnifyingglass")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(StudyPalette.accent)
+                    .accessibilityIdentifier("study.find-all")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(StudyPalette.accent)
-                .accessibilityIdentifier("study.find-all")
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    findAllHeight = $0
+                }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(detents)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            if mediumHeight == nil { mediumHeight = $0 }
+        }
         .presentationDragIndicator(.visible)
         .presentationBackground(.regularMaterial)
         // A container, so its identifier is its own and not every child's: on
@@ -106,6 +136,65 @@ struct StudyPopupSheet: View {
         // segmented control, Back and Find All all reported `study.popup`).
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("study.popup")
+    }
+
+    /// An entry on its own: a Strong's number, a morph tag or a footnote tapped
+    /// in the KJV's text, or an entry a cross-link led to.
+    @ViewBuilder
+    private func entryPage(_ entry: PSInfoPopupContent) -> some View {
+        if entries.count > 1 {
+            // Clear of the sheet's grabber, which 16 pt left 4 pt into the
+            // segments' frame (MEASURED, iOS 27.2).
+            numberPicker.padding(.top, 24)
+        }
+        if !trail.isEmpty {
+            backBar
+        }
+        if entry.isStrongsEntry {
+            StudyPopupHeader(content: entry)
+        }
+        EntryTextView(
+            // Parsed ONCE, on the content object that owns the HTML; building it here
+            // would re-run the scanner on every body evaluation.
+            document: entry.entryDocument,
+            openLink: follow,
+            // A non-Strong's entry has no header to sit under, so it gets top padding.
+            topInset: entry.isStrongsEntry ? 0 : 20,
+            // The Strong's definition uses the system face; footnotes and morph
+            // entries use the user's chosen font.
+            usesSystemFace: entry.isStrongsEntry
+        )
+        // The entry changes identity when a cross-link is followed or another
+        // number is chosen, which resets its scroll offset. Without this the new
+        // definition opens scrolled to wherever the previous one sat.
+        .id(entry.reference ?? "root-\(selected)-\(trail.count)")
+    }
+
+    /// An original word, then its entry, scrolling as one page. Two headers held
+    /// above the text would leave it a few lines of a half-height sheet, and none
+    /// of an iPhone's on its side.
+    private func wordPage(_ word: TappedOriginalWord) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                OriginalWordHeader(tapped: word)
+                if let content {
+                    Divider()
+                    if entries.count > 1 {
+                        numberPicker.padding(.top, 14)
+                    }
+                    LexiconEntryHeader(content: content)
+                    EntryBlocksView(document: content.entryDocument, openLink: follow,
+                                    usesSystemFace: true)
+                }
+            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                // Another width is an iPad window being resized.
+                wordPageHeight = size.width == wordPageWidth
+                    ? max(wordPageHeight, size.height) : size.height
+                wordPageWidth = size.width
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     /// One segment per number of the word tapped (`H853 | H1254`). Choosing
@@ -125,9 +214,6 @@ struct StudyPopupSheet: View {
         }
         .pickerStyle(.segmented)
         .padding(.horizontal, 20)
-        // Clear of the sheet's grabber, which 16 pt left 4 pt into the
-        // segments' frame (MEASURED, iOS 27.2).
-        .padding(.top, 24)
         .accessibilityIdentifier("study.numbers")
     }
 
@@ -159,10 +245,14 @@ struct StudyPopupSheet: View {
               let next = PSInfoPopupContent.lexiconEntry(
                   module: module,
                   key: key,
-                  allowsSearch: content.searchTerm != nil
+                  // The Bible's entries offer the search, and a commentary's do
+                  // not. An original word is the Bible's whether or not its own
+                  // number is one the KJV tags.
+                  allowsSearch: word != nil || content?.searchTerm != nil
               ) else {
             return
         }
+        hasFollowedLink = true
         trail.append(next)
     }
 }
@@ -231,6 +321,110 @@ private struct StudyPopupHeader: View {
             ? AppConstants.hebrewStrongsFontName
             : AppConstants.greekStrongsFontName
         return .custom(name, size: 40, relativeTo: .largeTitle)
+    }
+}
+
+/// The word a reader tapped, as it is written in the verse: its script, how it
+/// is said, what it means there and how it is parsed.
+///
+/// Set like `StudyPopupHeader`, whose place it has at the top of the sheet. The
+/// line above the word says where the word is from, and its entry is under a line
+/// of its own (`LexiconEntryHeader`): the word here and the dictionary's form of
+/// it are often spelled alike, and are not the same thing.
+private struct OriginalWordHeader: View {
+    let tapped: TappedOriginalWord
+
+    private var word: InterlinearWord { tapped.word }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 13) {
+            Capsule()
+                .fill(StudyPalette.accent)
+                .frame(width: 3)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(place)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                // The transliteration goes beside the word, or under a word that
+                // leaves no room for it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) { original }
+                    VStack(alignment: .leading, spacing: 2) { original }
+                }
+                if !word.gloss.isEmpty {
+                    Text(InterlinearText.gloss(of: word))
+                        .font(.title3.weight(.medium))
+                }
+                if let parsing = word.parsing {
+                    Text(parsing.description)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.init(top: 24, leading: 20, bottom: 16, trailing: 20))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel { _ in
+            Text(verbatim: place)
+            InterlinearSpokenWord(word: word, script: tapped.script)
+            if let parsing = word.parsing {
+                Text(verbatim: parsing.description)
+            }
+        }
+        .accessibilityIdentifier("study.word")
+    }
+
+    @ViewBuilder
+    private var original: some View {
+        Text(word.original)
+            .font(.custom(tapped.script == .hebrew
+                              ? AppConstants.hebrewStrongsFontName
+                              : AppConstants.greekStrongsFontName,
+                          size: 40, relativeTo: .largeTitle))
+            // A long Greek word is wider than the sheet, and would be broken in
+            // two. `ViewThatFits` goes by its full size, so only a word alone on
+            // its line is ever drawn smaller.
+            .lineLimit(1)
+            .minimumScaleFactor(0.3)
+        if !word.transliteration.isEmpty {
+            Text(word.transliteration)
+                .font(.subheadline.italic())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var place: String {
+        word.verse > 0
+            ? String.localizedStringWithFormat(
+                String(localized: "InterlinearWordInVerse"),
+                "\(tapped.chapterRef):\(word.verse)"
+            )
+            : String.localizedStringWithFormat(
+                String(localized: "InterlinearWordInTitle"), tapped.chapterRef
+            )
+    }
+}
+
+/// What stands between an original word and its entry: which lexicon the entry is
+/// from, and its number. The entry's own first line is the dictionary form of the
+/// word, so it is not set out here as `StudyPopupHeader` does: that would be the
+/// lemma twice, straight after a word it is usually spelled like.
+private struct LexiconEntryHeader: View {
+    let content: PSInfoPopupContent
+
+    var body: some View {
+        Text([content.contextTitle, content.reference]
+            .compactMap { $0 }.joined(separator: " · "))
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.init(top: 14, leading: 20, bottom: 8, trailing: 20))
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("study.entry-title")
     }
 }
 

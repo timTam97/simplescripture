@@ -83,31 +83,57 @@ private enum SWRender {
 /// order the markers stand, and the sheet offers them side by side. It opens on
 /// the LAST, because where a word carries a particle and a word, the particle's
 /// marker comes first (`created<0853><01254>`, `the way<3588><3598>`).
+///
+/// A word tapped in the interlinear mode brings the word itself as well, which
+/// the sheet shows above its entries. It is the one popup that can have no
+/// entry: a word such as `to him` has no number in the lexicons, and what there
+/// is to say of it is the word.
 struct StudyPopup: Identifiable, Equatable {
     let id = UUID()
-    /// Never empty.
+    /// The original word tapped, nil for a popup opened from the KJV's text.
+    let word: TappedOriginalWord?
+    /// Empty only when there is a `word`.
     let entries: [PSInfoPopupContent]
-    /// The entry the sheet opens on.
+    /// The entry the sheet opens on, 0 when there is none.
     let initial: Int
 
-    /// The entry the sheet opens on.
-    var content: PSInfoPopupContent { entries[initial] }
+    /// The entry the sheet opens on, nil when there is none.
+    var content: PSInfoPopupContent? {
+        entries.isEmpty ? nil : entries[initial]
+    }
 
     init(content: PSInfoPopupContent) {
+        word = nil
         entries = [content]
         initial = 0
     }
 
     /// Opens on the last of `entries`, which must not be empty.
     init(entries: [PSInfoPopupContent]) {
-        precondition(!entries.isEmpty, "a study popup with no entry")
+        precondition(!entries.isEmpty, "a study popup with nothing in it")
+        word = nil
         self.entries = entries
         initial = entries.count - 1
+    }
+
+    /// An original word and whatever entries it has, opening on the last.
+    init(word: TappedOriginalWord, entries: [PSInfoPopupContent]) {
+        self.word = word
+        self.entries = entries
+        initial = max(0, entries.count - 1)
     }
 
     static func == (lhs: StudyPopup, rhs: StudyPopup) -> Bool {
         lhs.id == rhs.id
     }
+}
+
+/// An original word as the study popup shows it: the word, and where it stands.
+struct TappedOriginalWord: Equatable {
+    let word: InterlinearWord
+    let script: InterlinearChapter.Script
+    /// The chapter it was tapped in, as the reader names it (`Genesis 1`).
+    let chapterRef: String
 }
 
 /// The verse-menu action sheet's subject.
@@ -208,9 +234,42 @@ final class ReaderPaneModel {
         }
     }
 
-    /// Verse-per-line, read per-module. Drives the row unit in `ChapterTextView`;
-    /// the document itself is layout-agnostic.
+    /// Verse-per-line, read per-module. Drives the row unit in `ChapterTextView`
+    /// (`rowLayout`); the document itself is layout-agnostic.
     var versePerLine = false
+
+    /// The chapter's Hebrew or Greek words, shown under its verses. Nil with the
+    /// Interlinear row off, on the commentary, and for a chapter that has none.
+    ///
+    /// Set by `render` beside `document`, never on it: the document is what the
+    /// parity tests compare with the engine's own output.
+    var interlinear: InterlinearChapter?
+    /// Whether each original word shows its parsing under it: the Morph row,
+    /// which does the same for the KJV's words.
+    private(set) var showsInterlinearParsing = false
+    /// Whether the glosses of Christ's words are red: the Red Letter row, which
+    /// makes them so in the KJV line.
+    private(set) var showsInterlinearRedLetters = false
+
+    /// What the reader's rows are. `ChapterTextView` keys its lazy stack on it.
+    enum RowLayout: Hashable {
+        /// Flowing paragraphs, keyed by their first verse.
+        case paragraphs
+        /// A row per verse.
+        case verses
+        /// A row per verse, each with its original words. Verse Per Line has no
+        /// say here: words belong to the verse they stand under.
+        case interlinear
+    }
+
+    var rowLayout: RowLayout {
+        if interlinear != nil { return .interlinear }
+        return versePerLine ? .verses : .paragraphs
+    }
+
+    /// Whether a verse is a row of its own, which is where a scroll to it and a
+    /// size change can put it.
+    private var hasRowPerVerse: Bool { rowLayout != .paragraphs }
 
     /// Resolved font/size/line-height for this render.
     var textStyle = ChapterTextRenderer.Style.current()
@@ -375,7 +434,7 @@ final class ReaderPaneModel {
         pageTurn = PageTurn(count: pageTurn.count + 1, forward: forward)
     }
 
-    @ObservationIgnored private var currentShownVerse = 1
+    @ObservationIgnored private(set) var currentShownVerse = 1
     @ObservationIgnored private var verseToShow = 0
     /// Suppresses the transient scroll callbacks a size change produces, so a
     /// mid-transition offset is not mistaken for the user scrolling.
@@ -424,15 +483,27 @@ final class ReaderPaneModel {
         /// The content height the scroll view last reported when the scroll was
         /// asked for, nil on a chapter it has not reported on. A report of any
         /// other height has laid out rows the request may not have seen.
-        let contentHeightAtRequest: CGFloat?
+        var contentHeightAtRequest: CGFloat?
         /// Whether the row is still to be asked for again once the new rows
-        /// have been laid out. Once per landing.
+        /// have been laid out. Once per landing, except with the original words
+        /// shown (`scrollOffsetChanged`).
         var awaitsLayout = true
         /// Whether the row has been handed to the scroll view. Until then the
         /// position holds what was there before, which says nothing about the
         /// landing (`scrollPosition`).
         var isRequested = false
+        /// When the landing last gave the scroll view cause to move: its row
+        /// asked for, or the rows laid out at another height, after which a lazy
+        /// stack goes looking for the row by itself. `landingSettleTime` runs
+        /// from it.
+        var stirredAt: ContinuousClock.Instant = .now
     }
+    /// How long after `stirredAt` a landing can still be moving the scroll view.
+    /// MEASURED (iOS 27.3): at launches, links and display toggles its last step
+    /// came within a quarter of a second.
+    static let landingSettleTime: Duration = .seconds(1)
+    /// Whether `settleLandingAfterReports` has a hop on its way.
+    @ObservationIgnored private var isLandingSettleQueued = false
     /// Which restore a deferred scroll belongs to. `apply` bumps it, and every
     /// hop it queues — and the size hook's — scrolls only if no newer restore
     /// has been applied by the time it runs.
@@ -529,6 +600,7 @@ final class ReaderPaneModel {
             renderedRef = ref
         }
         guard let ref else {
+            interlinear = nil
             document = ChapterDocument()
             return
         }
@@ -561,6 +633,7 @@ final class ReaderPaneModel {
                 "NoModulesInstalled",
                 comment: "Shown in the reader when no module could be resolved."
             )
+            interlinear = nil
             document = empty
             return
         }
@@ -575,6 +648,18 @@ final class ReaderPaneModel {
         versePerLine = UserDefaults.standard.psBool(
             Defaults.vplPreference, forModule: module
         )
+        interlinear = UserDefaults.standard.psBool(
+            Defaults.interlinearPreference, forModule: module
+        ) ? PSInterlinearStore.shared?.chapter(module: module, ref: ref) : nil
+        showsInterlinearParsing = UserDefaults.standard.psBool(
+            Defaults.morphPreference, forModule: module
+        )
+        // With the original words shown, the Morph row puts each word's parsing
+        // under it, and the KJV line is drawn without its own tags: they are the
+        // same parsings again, in the middle of the sentence.
+        var options = PSContentReader.shared.options(forModule: module)
+        if interlinear != nil { options.morphs = false }
+        showsInterlinearRedLetters = options.redLetter
         // Re-resolve font/size, but carry the search highlight across — rebuilding
         // the style from defaults alone would silently drop it.
         var style = ChapterTextRenderer.Style.current()
@@ -587,7 +672,8 @@ final class ReaderPaneModel {
             PSContentReader.shared.chapterDocument(
                 module: module,
                 ref: ref,
-                kind: mode == .bible ? .bible : .commentary
+                kind: mode == .bible ? .bible : .commentary,
+                options: options
             ) ?? ChapterDocument()
         )
         apply(restore)
@@ -620,6 +706,7 @@ final class ReaderPaneModel {
         // landing still open, which `.verse` opens again below.
         restoreGeneration &+= 1
         let generation = restoreGeneration
+        let openLanding = verseLanding
         verseLanding = nil
         switch restore {
         case .verse(let verse):
@@ -663,8 +750,7 @@ final class ReaderPaneModel {
             )
             Task { @MainActor [weak self] in
                 guard let self, self.restoreGeneration == generation else { return }
-                self.verseLanding?.isRequested = true
-                self.scrollPosition.scrollTo(id: target, anchor: .top)
+                self.requestLandingRow()
             }
         case .offset(let offset):
             guard offset > 0 else {
@@ -691,6 +777,23 @@ final class ReaderPaneModel {
             // always was.
             let redisplaysInPlace = shownVerseIsMeasured
                 && abs(lastScrollOffset - offset) <= Self.scrollThreshold
+            // The verse this offset was saved with — see `offsetRestoreVerse`.
+            // The clamp is `persistPosition`'s.
+            let savedVerse = UserDefaults.standard
+                .string(forKey: versePositionKey)
+                .map { max(1, ($0 as NSString).integerValue) }
+            // With the original words shown, a relaunch goes to the saved VERSE.
+            // An offset counts the rows above it that the lazy stack has not laid
+            // out at an estimated height, and which rows those are differs from
+            // one launch to the next. These rows run from about 200 pt to over
+            // 700, so the estimate is far out: left with Psalms 119:105 at the
+            // top, the next launch opened on verse 151, and Numbers 7:84 on verse
+            // 35 (MEASURED, iOS 27.3). The row itself is landed on exactly. What
+            // is given up is how far into the verse the reader was.
+            if !redisplaysInPlace, interlinear != nil, let savedVerse {
+                apply(.verse(savedVerse))
+                return
+            }
             lastScrollOffset = offset
             if !redisplaysInPlace {
                 // An offset names no verse — see `shownVerseIsMeasured`.
@@ -698,11 +801,21 @@ final class ReaderPaneModel {
                 // Recorded BEFORE the hop: the scroll view publishes geometry (and
                 // `scrollOffsetChanged` would persist it) before the hop runs.
                 outstandingOffsetRestore = offset
-                // The verse this offset was saved with — see `offsetRestoreVerse`.
-                // The clamp is `persistPosition`'s.
-                offsetRestoreVerse = UserDefaults.standard
-                    .string(forKey: versePositionKey)
-                    .map { max(1, ($0 as NSString).integerValue) }
+                offsetRestoreVerse = savedVerse
+            } else if interlinear != nil, let openLanding, openLanding.isRequested,
+                      reportedSample != nil {
+                // Nothing moves, so a verse landing nobody has moved the reader
+                // from is still where they are, and with the original words shown
+                // its row has to be asked for whenever the rows are measured again
+                // (`scrollOffsetChanged`). A bookmark added to the verse a link
+                // opened must not leave it without that.
+                verseLanding = VerseLanding(
+                    verse: openLanding.verse,
+                    row: openLanding.row,
+                    generation: generation,
+                    contentHeightAtRequest: openLanding.contentHeightAtRequest,
+                    isRequested: true
+                )
             }
             // Asked for either way. In place it is where the view already is, and
             // `scroll(toOffset:)` then issues nothing.
@@ -780,6 +893,8 @@ final class ReaderPaneModel {
         // `showInCommentary`'s, and is consumed by the switch that follows it.
         let owed = refToShow == nil ? nil : pendingRestore
         refToShow = ref
+        // The chapter it names is being left.
+        verseLanding = nil
         switch restore {
         case .chapterStart:
             pendingRestore = .chapterStart
@@ -918,6 +1033,19 @@ final class ReaderPaneModel {
         apply(.verse(verse))
     }
 
+    /// Puts the verse of a landing still open back in the position key, for a
+    /// redisplay about to read it there.
+    ///
+    /// A landing reports the rows it passes, and those reports are persisted. A
+    /// redisplay in the middle of one took a neighbour for the reader's place,
+    /// and the next redisplay went on from there. MEASURED (iOS 27.3, Interlinear
+    /// on, one drag of the font size slider): John 3:16 at 20 pt was John 3:15 at
+    /// 28, and 3:16 again at 10.
+    func keepLandingVerse() {
+        guard let verseLanding else { return }
+        UserDefaults.standard.set("\(verseLanding.verse)", forKey: versePositionKey)
+    }
+
     /// The Read tab tapped while it is selected (`AppSession.tabBarSelection`):
     /// back to the top of this chapter.
     ///
@@ -967,7 +1095,7 @@ final class ReaderPaneModel {
 
     /// The id of the row that displays `verse`.
     ///
-    /// In verse-per-line mode every verse is its own row, so this is the identity.
+    /// With a row per verse (Verse Per Line, Interlinear) this is the identity.
     /// In prose mode rows are paragraphs keyed by their FIRST verse, so a verse in
     /// the middle of a paragraph has to resolve to that paragraph's id. This is the
     /// one place the prose layout costs something: the scroll lands at the top of
@@ -997,7 +1125,7 @@ final class ReaderPaneModel {
             // and the first paragraph's id in prose.
             return first.number
         }
-        if versePerLine {
+        if hasRowPerVerse {
             // Every verse is its own row — but only among rows the document actually
             // HAS, which is not the same thing on a commentary. See below.
             if document.verses.contains(where: { $0.number == verse }) { return verse }
@@ -1045,12 +1173,22 @@ final class ReaderPaneModel {
         // Ahead of the suppression below. Where the scroll view IS does not
         // depend on whether the pane is taking its reports for scrolls, and an
         // offset scroll that has arrived during a size change has arrived.
+        let previous = reportedSample
         reportedSample = sample
+        if sample.contentHeight != previous?.contentHeight {
+            verseLanding?.stirredAt = .now
+        }
         if let asked = scrollPosition.y, has(sample, reached: asked) {
             // The scroll view is where the offset sent it, so the offset comes
             // out — see `scroll(toOffset:)`.
             takeOffsetOutOfScrollPosition()
         }
+        // A pane that owes a render is hidden, and holds a chapter the reader has
+        // left under keys already written for the one it owes (`deferRender`).
+        // Its scroll view still moves by itself, when the rows are laid out again
+        // by a rotation or another text size. Saved, that opened the chapter
+        // owed at a verse nobody had read there.
+        guard refToShow == nil else { return }
         // The first report of rows the verse scroll may not have seen: a new
         // chapter's, or the same chapter laid out again at another height (a
         // font or a display toggle). Ahead of the suppression too, because the
@@ -1066,12 +1204,20 @@ final class ReaderPaneModel {
         // and stopped there. Asked again now, the row is one it has.
         if var landing = verseLanding, landing.awaitsLayout,
            sample.contentHeight != landing.contentHeightAtRequest {
-            landing.awaitsLayout = false
+            // With the original words shown, every time the height changes. These
+            // rows run from about 200 pt to over 700, so a lazy stack that has
+            // laid out one screen of them is thousands of points out about the
+            // rest, and when it measures more it does not keep the row at the
+            // top. MEASURED (iOS 27.3): Genesis 1:28 restored at launch, then the
+            // first accessibility read of the page: 11942 pt of content became
+            // 15790, and the verse went 237 pt down and off its gutter.
+            landing.awaitsLayout = interlinear != nil
+            landing.contentHeightAtRequest = sample.contentHeight
             verseLanding = landing
             Task { @MainActor [weak self] in
                 guard let self, self.verseLanding?.generation == landing.generation
                 else { return }
-                self.scrollPosition.scrollTo(id: landing.row, anchor: .top)
+                self.requestLandingRow()
             }
         }
         guard !isRestoringAfterTransition else { return }
@@ -1099,6 +1245,13 @@ final class ReaderPaneModel {
         // The two-point threshold matters: without it a sub-pixel geometry republish
         // counts as a scroll and rewrites the persisted position on every layout pass.
         guard abs(lastScrollOffset - normalized) > Self.scrollThreshold else { return }
+        if let previous {
+            closeLandingIfMovedAway(
+                by: abs(sample.offset - previous.offset),
+                resized: sample.contentHeight != previous.contentHeight
+            )
+        }
+        settleLandingAfterReports()
         lastScrollOffset = normalized
         // After an offset restore the pane does not know its verse until the view
         // says — see `offsetRestoreVerse` — and the saved one is the better answer.
@@ -1106,6 +1259,41 @@ final class ReaderPaneModel {
             verse: offsetRestoreVerse ?? currentShownVerse,
             scrollOffset: normalized
         )
+    }
+
+    /// Hands the open landing's row to the scroll view.
+    private func requestLandingRow() {
+        guard let row = verseLanding?.row else { return }
+        verseLanding?.isRequested = true
+        verseLanding?.stirredAt = .now
+        scrollPosition.scrollTo(id: row, anchor: .top)
+    }
+
+    /// Closes a verse landing that something else has moved the reader away
+    /// from, told by a report that the scroll view is at another offset over
+    /// rows of the same height, long after the landing last gave it cause to go.
+    ///
+    /// A finger and an animated scroll have a phase, and the status bar writes
+    /// the position; a plain `setContentOffset` has neither, which is how UIKit
+    /// may bring an element into view for VoiceOver. MEASURED (iOS 27.3,
+    /// Interlinear on, by calling it): left open, the landing took the new rows'
+    /// height for a layout it had not seen and pulled the reader back to its
+    /// verse, twice, and then saved its verse over the one on screen. The row
+    /// comes out of the position with it, as a finger takes it out: SwiftUI goes
+    /// back to a row the position names whenever the content changes height
+    /// (from 7894 to 5794, with the landing closed and the row left in).
+    ///
+    /// A lazy stack's own search for the row must not be taken for one. MEASURED
+    /// (iOS 27.3), at the first accessibility read of the page, seconds after
+    /// Genesis 1:28 had landed: the height went from 7774 to 7777, and in the
+    /// same millisecond the offset from 6166 to 511.
+    private func closeLandingIfMovedAway(by moved: CGFloat, resized: Bool) {
+        guard !resized, moved > Self.scrollThreshold,
+              let landing = verseLanding, landing.isRequested,
+              landing.stirredAt.duration(to: .now) > Self.landingSettleTime
+        else { return }
+        verseLanding = nil
+        scrollPosition.isPositionedByUser = true
     }
 
     /// The two-point dead zone. The restore gate above uses it too, so a restore
@@ -1150,6 +1338,8 @@ final class ReaderPaneModel {
         // position on every layout pass.
         let clamped = max(1, verse)
         guard !isRestoringAfterTransition else { return }
+        // As in `scrollOffsetChanged`: a chapter being left says nothing.
+        guard refToShow == nil else { return }
         // The view has said which row is at the top, so `currentShownVerse` is a
         // measurement from here on, whether or not this report changes it.
         //
@@ -1169,12 +1359,90 @@ final class ReaderPaneModel {
             offsetRestoreVerse = nil
         }
         guard clamped != currentShownVerse else { return }
+        settleLandingAfterReports()
         persistPosition(verse: clamped, scrollOffset: lastScrollOffset)
+    }
+
+    /// Once the reports of a verse landing have been taken, saves the landing's
+    /// verse again if the last of them named a row that is not the landing's.
+    ///
+    /// The row a landing ends on need not be the last to report. A row reports
+    /// only when it BECOMES the topmost one, and a lazy stack jumping to another
+    /// place drops a row without its ever saying it no longer is; back at the
+    /// top, that row has nothing new to say. MEASURED (iOS 27.3), with nothing
+    /// moving the reader in between: a link to Genesis 1:1 parked at a launch
+    /// from verse 16 came to rest at the top of the chapter with verse 16 in the
+    /// title and the key, and turning Interlinear off at verse 16 rested on it
+    /// with verse 1 in both. The next display toggle, or the next launch, then
+    /// went to the wrong one.
+    ///
+    /// Not where the scroll view is pinned at the chapter's end: the row there
+    /// is one it cannot bring to the top, and the reports are right about which
+    /// row is. The first row is at the top wherever the chapter ends.
+    private func settleLandingAfterReports() {
+        guard verseLanding != nil, !isLandingSettleQueued else { return }
+        isLandingSettleQueued = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isLandingSettleQueued = false
+            guard !self.isRestoringAfterTransition,
+                  let landing = self.verseLanding, landing.isRequested,
+                  let sample = self.reportedSample,
+                  sample.offset < sample.maxOffset - Self.scrollThreshold
+                      || landing.row == self.document.verses.first?.number
+            else { return }
+            self.settleLandingPosition(landing)
+        }
     }
 
     /// Called by the view when a link in the chapter text is tapped.
     func handle(link: InlineLink) {
         route(link)
+    }
+
+    /// An original word was tapped in the interlinear mode: flash it, and open
+    /// the study popup on the word with its Strong's entries.
+    ///
+    /// Only the entries the lexicons have. A tapped marker whose number is
+    /// missing from them opens a popup that says so, because the number is all
+    /// there is; here the word is worth showing without one.
+    ///
+    /// **"Find all occurrences" is offered only for a number the KJV tags in this
+    /// verse.** The search is of the KJV's tags, and the KJV leaves the commonest
+    /// Hebrew words untagged: H3605, "all", is tagged in 24 verses and stands in
+    /// 4,241 of these. So a list can be a small part of the word's verses, and
+    /// two numbers are tagged nowhere. The verse tapped, at least, is in every
+    /// list offered. MEASURED: 370,544 of the 440,342 words with a number open on
+    /// one that is offered it.
+    func openInterlinearWord(_ word: InterlinearWord) {
+        guard let script = interlinear?.script else { return }
+        flashInterlinearWord(word.id)
+        // As the search reads them, from the verse's `lemmas`. Its word map has
+        // only the tags that stand on an English word, and leaves out 2,762 words
+        // whose verse the search does list. A Psalm's title is in its first
+        // verse's.
+        var tagged: Set<Substring> = []
+        if !word.strongs.isEmpty, let module = moduleName, let ref = renderedRef,
+           let lemmas = PSContentReader.shared
+               .lemmas(module: module, ref: ref)[max(1, word.verse)] {
+            tagged = Set(lemmas.split(separator: " "))
+        }
+        workspace?.showStudyPopup(
+            word: TappedOriginalWord(
+                word: word,
+                script: script,
+                chapterRef: PSModuleController.createRefString(renderedRef) ?? ""
+            ),
+            entries: word.strongs.compactMap { number in
+                PSInfoPopupContent.lexiconEntry(
+                    module: number.hasPrefix("H")
+                        ? BundledModules.strongsHebrew
+                        : BundledModules.strongsGreek,
+                    key: String(number.dropFirst()),
+                    allowsSearch: tagged.contains(number[...])
+                )
+            }
+        )
     }
 
     /// Native and expanded word targets share the same flash and lookup.
@@ -1223,6 +1491,10 @@ final class ReaderPaneModel {
     /// when none is. The rows read it, so setting it redraws them with the word
     /// highlighted.
     var flashedStrongsWord: Int?
+    /// The original word (`InterlinearWord.id`) being flashed after a tap, nil
+    /// when none is. One tap flashes one word, so never set with
+    /// `flashedStrongsWord`.
+    private(set) var flashedInterlinearWord: Int?
     /// The wait that ends the flash; internal so a test can await it.
     @ObservationIgnored private(set) var strongsFlashTimer: Task<Void, Never>?
 
@@ -1235,12 +1507,23 @@ final class ReaderPaneModel {
     /// which one it was. A second tap before the first has ended moves it, and
     /// the first one's timer is cancelled, so it cannot end the second early.
     func flashStrongsWord(_ id: Int) {
+        flash(strongsWord: id, interlinearWord: nil)
+    }
+
+    /// The same for an original word.
+    private func flashInterlinearWord(_ id: Int) {
+        flash(strongsWord: nil, interlinearWord: id)
+    }
+
+    private func flash(strongsWord: Int?, interlinearWord: Int?) {
         strongsFlashTimer?.cancel()
-        flashedStrongsWord = id
+        flashedStrongsWord = strongsWord
+        flashedInterlinearWord = interlinearWord
         strongsFlashTimer = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.strongsFlashDuration)
             guard !Task.isCancelled, let self else { return }
             self.flashedStrongsWord = nil
+            self.flashedInterlinearWord = nil
         }
     }
 
@@ -1443,7 +1726,7 @@ final class ReaderPaneModel {
                 guard let self else { return }
                 if self.verseLanding?.generation == landing.generation {
                     self.settleLandingPosition(landing)
-                    self.scrollPosition.scrollTo(id: landing.row, anchor: .top)
+                    self.requestLandingRow()
                 }
                 guard self.sizeChangeGeneration == generation else { return }
                 self.isRestoringAfterTransition = false
@@ -1463,7 +1746,7 @@ final class ReaderPaneModel {
         //    the landing would be persisted over them. The offset replayed instead
         //    lands on `lastScrollOffset`, which `scrollOffsetChanged` does not
         //    take for a move — unless the new width cannot reach it.
-        let reanchorsOnVerse = widthChanged && versePerLine && shownVerseIsMeasured
+        let reanchorsOnVerse = widthChanged && hasRowPerVerse && shownVerseIsMeasured
             && outstandingOffsetRestore == nil && refToShow == nil
         if reanchorsOnVerse {
             // As in `apply(.verse)`: the old width's offset is not evidence for
@@ -1474,6 +1757,31 @@ final class ReaderPaneModel {
             // height-only step that follows would replay it.
             lastScrollOffset = 0
             offsetRestoreVerse = nil
+        }
+        // With the original words shown, asking once is not enough: these rows are
+        // so tall and so unlike each other that the lazy stack loses the row when
+        // it measures the rest of the chapter at the new width. So the verse is
+        // landed on as a link's is, and asked for again until the reader moves.
+        if reanchorsOnVerse, interlinear != nil {
+            let verse = max(1, currentShownVerse)
+            restoreGeneration &+= 1
+            let landing = VerseLanding(
+                verse: verse,
+                row: rowID(containing: verse),
+                generation: restoreGeneration,
+                contentHeightAtRequest: reportedSample?.contentHeight
+            )
+            verseLanding = landing
+            verseToShow = 0
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.verseLanding?.generation == landing.generation {
+                    self.requestLandingRow()
+                }
+                guard self.sizeChangeGeneration == generation else { return }
+                self.isRestoringAfterTransition = false
+            }
+            return
         }
         // An OFFSET restore still in flight wins over `currentShownVerse`.
         //
@@ -1827,6 +2135,10 @@ final class ReadingWorkspaceModel {
         let defaults = UserDefaults.standard
         let current = defaults.psBool(toggle.preference, forModule: module)
         defaults.psSet(!current, forPref: toggle.preference, module: module)
+        // In flowing text a verse lands with its paragraph, whose first verse is
+        // then reported. Turning Interlinear, or Verse Per Line, off to read the
+        // paragraph and on again came back on that verse and not on the reader's.
+        pane.keepLandingVerse()
         NotificationCenter.default.post(
             name: pane.redisplayNotification,
             object: nil
@@ -1842,6 +2154,7 @@ final class ReadingWorkspaceModel {
     ) {
         guard let module = pane.moduleName else { return }
         StrongsDisplay.write(display, forModule: module)
+        pane.keepLandingVerse()
         NotificationCenter.default.post(
             name: pane.redisplayNotification,
             object: nil
@@ -2040,7 +2353,14 @@ final class ReadingWorkspaceModel {
     /// other would still reach this one — `displayChapter` drains a deferral
     /// handed to the pane on screen — but would render the hidden pane as well,
     /// for a change the reader cannot see there yet.
-    private func redisplayWithDefaults() {
+    ///
+    /// The size slider asks for one at every step, each while the one before it
+    /// is still landing, so each goes back to the verse that one was for
+    /// (`ReaderPaneModel.keepLandingVerse`).
+    ///
+    /// Not `private` so that a test can call it, as below.
+    func redisplayWithDefaults() {
+        activePane.keepLandingVerse()
         redisplay(pane: mode, restore: .verse)
     }
 
@@ -2229,11 +2549,28 @@ final class ReadingWorkspaceModel {
         studyPopup = StudyPopup(entries: entries)
     }
 
+    /// An original word's popup, with the entries it has, if any.
+    func showStudyPopup(word: TappedOriginalWord, entries: [PSInfoPopupContent]) {
+        studyPopup = StudyPopup(word: word, entries: entries)
+    }
+
     func presentVerseMenu(verse: Int) {
         let chapterRef = PSModuleController.createRefString(
             PSModuleController.getCurrentBibleRef()
         ) ?? ""
         verseMenuTarget = VerseMenuTarget(verse: verse, chapterRef: chapterRef)
+    }
+
+    /// What the verse menu's Copy Hebrew or Copy Greek copies, and which of the
+    /// two it is; nil while the reader is not showing the original words.
+    func originalText(
+        for target: VerseMenuTarget
+    ) -> (script: InterlinearChapter.Script, text: String)? {
+        guard let interlinear = bible.interlinear,
+              let words = interlinear.words[target.verse] else { return nil }
+        return (interlinear.script, InterlinearText.copied(
+            words, reference: "\(target.chapterRef):\(target.verse)"
+        ))
     }
 
     func addBookmark(for target: VerseMenuTarget) {

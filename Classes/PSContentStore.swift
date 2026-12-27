@@ -284,15 +284,24 @@ final class PSContentStore: NSObject {
     /// zlib-inflate a blob whose uncompressed length is known exactly.
     /// `expected` comes from the row's own `raw_size`; a disagreement is a
     /// corrupt store, not something to paper over with a growing buffer.
-    private static func inflate(_ data: Data, expected: Int) -> Data? {
+    ///
+    /// Internal because `PSInterlinearStore`'s blobs are framed the same way.
+    static func inflate(_ data: Data, expected: Int, report: Bool = true) -> Data? {
         if expected == 0 {
             // The same disagreement as the size check below, so it is reported the
             // same way rather than returned as a bare nil.
             guard data.isEmpty else {
-                fail("raw_size is 0 but the blob holds \(data.count) bytes")
+                fail("raw_size is 0 but the blob holds \(data.count) bytes", report: report)
                 return nil
             }
             return Data()
+        }
+        // A size the blob cannot have is refused before it is allocated: a
+        // negative or enormous one traps there. zlib makes at most 1,032 bytes
+        // of one.
+        guard expected > 0, expected / 1032 <= data.count else {
+            fail("raw_size is \(expected) for a blob of \(data.count) bytes", report: report)
+            return nil
         }
         var out = Data(count: expected)
         var outLen = uLongf(expected)
@@ -305,11 +314,11 @@ final class PSContentStore: NSObject {
             }
         }
         guard rc == Z_OK else {
-            fail("zlib uncompress failed: \(rc)")
+            fail("zlib uncompress failed: \(rc)", report: report)
             return nil
         }
         guard Int(outLen) == expected else {
-            fail("inflated \(outLen) bytes, raw_size said \(expected)")
+            fail("inflated \(outLen) bytes, raw_size said \(expected)", report: report)
             return nil
         }
         return out
@@ -771,6 +780,23 @@ final class PSContentStore: NSObject {
     /// holds the result to every verse of every chapter.
     func wordMaps(module: String, bookOsis: String, bookName: String,
                   chapter: Int) -> [Int: String] {
+        plainTextField(2, module: module, bookOsis: bookOsis, bookName: bookName,
+                       chapter: chapter)
+    }
+
+    /// Every verse's `lemmas` in one chapter, keyed and found as `wordMaps` are:
+    /// every number the verse's markers carry, an H number in both its forms, and
+    /// a Greek word's inflected form after its number. It is the column a Strong's
+    /// search matches.
+    func lemmas(module: String, bookOsis: String, bookName: String,
+                chapter: Int) -> [Int: String] {
+        plainTextField(1, module: module, bookOsis: bookOsis, bookName: bookName,
+                       chapter: chapter)
+    }
+
+    /// One field of `plain_texts`' three, for every verse of a chapter.
+    private func plainTextField(_ field: Int, module: String, bookOsis: String,
+                                bookName: String, chapter: Int) -> [Int: String] {
         queue.sync {
             guard let slots = statement(
                 "SELECT ordinal, entry_count FROM chapters"
@@ -821,8 +847,8 @@ final class PSContentStore: NSObject {
                     Self.fail("plain_texts \(module): text_id \(textID) is not a 3-field row")
                     continue
                 }
-                let map = fields[slot][2]
-                if !map.isEmpty { out[verse] = map }
+                let text = fields[slot][field]
+                if !text.isEmpty { out[verse] = text }
             }
             return out
         }
