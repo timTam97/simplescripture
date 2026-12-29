@@ -44,6 +44,7 @@
 		5A1F70B0000000000000WAVE9T2 /* PSChapterDocumentParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000WAVE9T1 /* PSChapterDocumentParityTests.swift */; };
 		5A1F70B000000000000SPT02 /* PSSearchIndexParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B000000000000SPT01 /* PSSearchIndexParityTests.swift */; };
 		5A1F70B0000000000000IL32 /* PSInterlinearStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL31 /* PSInterlinearStoreTests.swift */; };
+		5A1F70B0000000000000LX34 /* PSLexiconTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000LX33 /* PSLexiconTextTests.swift */; };
 		5A1F70B0000000000000IL42 /* SwiftUIInterlinearViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */; };
 		5A1F70B00000000000CTR102 /* PSContentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR101 /* PSContentStore.swift */; };
 		5A1F70B00000000000CTR202 /* PSBookOSISResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR201 /* PSBookOSISResolver.swift */; };
@@ -55,6 +56,7 @@
 		5A1F70B00000000000WAVE912 /* SwiftUINativeReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000WAVE911 /* SwiftUINativeReader.swift */; };
 		5A1F70B00000000000WAVE922 /* PSEntryDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000WAVE921 /* PSEntryDocument.swift */; };
 		5A1F70B0000000000000IL02 /* PSInterlinearStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL01 /* PSInterlinearStore.swift */; };
+		5A1F70B0000000000000LX06 /* PSLexiconText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000LX05 /* PSLexiconText.swift */; };
 		5A1F70B0000000000000IL12 /* SwiftUIInterlinearView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */; };
 		5A1F70B00000000000ZK002 /* PSModuleController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000ZK001 /* PSModuleController.swift */; };
 		5A1F70B00000000000ZS002 /* SimpleScriptureAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000ZS001 /* SimpleScriptureAppDelegate.swift */; };
@@ -158,6 +160,7 @@
 		5A1F70B0000000000000WAVE9T1 /* PSChapterDocumentParityTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSChapterDocumentParityTests.swift; path = Classes/PSChapterDocumentParityTests.swift; sourceTree = "<group>"; };
 		5A1F70B000000000000SPT01 /* PSSearchIndexParityTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSSearchIndexParityTests.swift; path = Classes/PSSearchIndexParityTests.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000IL31 /* PSInterlinearStoreTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSInterlinearStoreTests.swift; path = Classes/PSInterlinearStoreTests.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000LX33 /* PSLexiconTextTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSLexiconTextTests.swift; path = Classes/PSLexiconTextTests.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = SwiftUIInterlinearViewTests.swift; path = Classes/SwiftUIInterlinearViewTests.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR101 /* PSContentStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSContentStore.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR201 /* PSBookOSISResolver.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSBookOSISResolver.swift; sourceTree = "<group>"; };
@@ -169,6 +172,7 @@
 		5A1F70B00000000000WAVE911 /* SwiftUINativeReader.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUINativeReader.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000WAVE921 /* PSEntryDocument.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSEntryDocument.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000IL01 /* PSInterlinearStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSInterlinearStore.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000LX05 /* PSLexiconText.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSLexiconText.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUIInterlinearView.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000ZK001 /* PSModuleController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PSModuleController.swift; path = Classes/PSModuleController.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000ZS001 /* SimpleScriptureAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SimpleScriptureAppDelegate.swift; path = Classes/SimpleScriptureAppDelegate.swift; sourceTree = "<group>"; };
@@ -452,6 +456,7 @@
 				5A1F70B00000000000WAVE911 /* SwiftUINativeReader.swift */,
 				5A1F70B00000000000WAVE921 /* PSEntryDocument.swift */,
 				5A1F70B0000000000000IL01 /* PSInterlinearStore.swift */,
+				5A1F70B0000000000000LX05 /* PSLexiconText.swift */,
 				5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */,
 				5A1F70B00000000000VTE01 /* PSVerseTextEntry.swift */,
 			);
@@ -552,6 +557,7 @@
 				5A1F70B0000000000000RS01 /* PSRefSemanticsTests.swift */,
 				5A1F70B000000000000SPT01 /* PSSearchIndexParityTests.swift */,
 				5A1F70B0000000000000IL31 /* PSInterlinearStoreTests.swift */,
+				5A1F70B0000000000000LX33 /* PSLexiconTextTests.swift */,
 				5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */,
 				5A1F70B0000000000000F003 /* SimpleScriptureTests-Bridging-Header.h */,
 			);
@@ -741,6 +747,7 @@
 				5A1F70B00000000000WAVE912 /* SwiftUINativeReader.swift in Sources */,
 				5A1F70B00000000000WAVE922 /* PSEntryDocument.swift in Sources */,
 				5A1F70B0000000000000IL02 /* PSInterlinearStore.swift in Sources */,
+				5A1F70B0000000000000LX06 /* PSLexiconText.swift in Sources */,
 				5A1F70B0000000000000IL12 /* SwiftUIInterlinearView.swift in Sources */,
 				5A1F70B00000000000VTE02 /* PSVerseTextEntry.swift in Sources */,
 				5A1F70B00000000000CTR302 /* PSChapterExpander.swift in Sources */,
@@ -775,6 +782,7 @@
 				5A1F70B0000000000000RS02 /* PSRefSemanticsTests.swift in Sources */,
 				5A1F70B000000000000SPT02 /* PSSearchIndexParityTests.swift in Sources */,
 				5A1F70B0000000000000IL32 /* PSInterlinearStoreTests.swift in Sources */,
+				5A1F70B0000000000000LX34 /* PSLexiconTextTests.swift in Sources */,
 				5A1F70B0000000000000IL42 /* SwiftUIInterlinearViewTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

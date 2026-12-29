@@ -342,9 +342,19 @@ final class PSContentReader: NSObject {
 
     /// A lexicon entry for the key the UI holds. See PSContentStore.dictEntry for
     /// the casing and zero-padding rules.
+    ///
+    /// The mistakes in the modules' text are put right here, above the store, whose
+    /// tests hold it to the text as it was captured.
     @objc(dictionaryEntryForModule:key:)
     func dictionaryEntry(module: String, key: String) -> String? {
-        store?.dictEntry(module: module, key: key)
+        guard let entry = store?.dictEntry(module: module, key: key) else { return nil }
+        if module == BundledModules.morphGreek {
+            return PSLexiconText.repairedGrammarEntry(entry) { store?.dictEntry(module: module, key: $0) }
+        }
+        if module == BundledModules.strongsHebrew {
+            return PSLexiconText.repairedHebrewTransliteration(entry)
+        }
+        return entry
     }
 
     /// Every key of a lexicon, in the module's own `.idx` order and in its **true
