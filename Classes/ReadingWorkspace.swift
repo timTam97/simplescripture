@@ -1407,26 +1407,14 @@ final class ReaderPaneModel {
     /// missing from them opens a popup that says so, because the number is all
     /// there is; here the word is worth showing without one.
     ///
-    /// **"Find all occurrences" is offered only for a number the KJV tags in this
-    /// verse.** The search is of the KJV's tags, and the KJV leaves the commonest
-    /// Hebrew words untagged: H3605, "all", is tagged in 24 verses and stands in
-    /// 4,241 of these. So a list can be a small part of the word's verses, and
-    /// two numbers are tagged nowhere. The verse tapped, at least, is in every
-    /// list offered. MEASURED: 370,544 of the 440,342 words with a number open on
-    /// one that is offered it.
+    /// "Find all occurrences" is offered for every one of them: the search goes by
+    /// these words as well as by the KJV's tags (`PSSearchEngine.runQuery`), so the
+    /// verse tapped is among the ones that have the number. The list stops at its
+    /// first 1,000 (`SearchModel.resultLimit`), which for the commonest words can be
+    /// short of it.
     func openInterlinearWord(_ word: InterlinearWord) {
         guard let script = interlinear?.script else { return }
         flashInterlinearWord(word.id)
-        // As the search reads them, from the verse's `lemmas`. Its word map has
-        // only the tags that stand on an English word, and leaves out 2,762 words
-        // whose verse the search does list. A Psalm's title is in its first
-        // verse's.
-        var tagged: Set<Substring> = []
-        if !word.strongs.isEmpty, let module = moduleName, let ref = renderedRef,
-           let lemmas = PSContentReader.shared
-               .lemmas(module: module, ref: ref)[max(1, word.verse)] {
-            tagged = Set(lemmas.split(separator: " "))
-        }
         workspace?.showStudyPopup(
             word: TappedOriginalWord(
                 word: word,
@@ -1439,7 +1427,7 @@ final class ReaderPaneModel {
                         ? BundledModules.strongsHebrew
                         : BundledModules.strongsGreek,
                     key: String(number.dropFirst()),
-                    allowsSearch: tagged.contains(number[...])
+                    allowsSearch: true
                 )
             }
         )

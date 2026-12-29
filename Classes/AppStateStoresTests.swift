@@ -7005,16 +7005,15 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertEqual(popup.content?.searchTerm, "H1254",
                            "The entry does not offer Find all occurrences.")
 
-            // The search is of the KJV's tags, which leave out the commonest
-            // words. `et` is tagged in Genesis 1:1 and not in 1:7: a list of 18
-            // verses, this one not among them, is not all of its occurrences.
-            for (verse, term) in [(1, "H853"), (7, nil)] as [(Int, String?)] {
+            // Whether or not the KJV tags the word: the search goes by the original
+            // words too. `et` is tagged in Genesis 1:1 and not in 1:7.
+            for verse in [1, 7] {
                 let object = try XCTUnwrap(
                     try words(verse, in: workspace).first { $0.strongs == ["H0853"] }
                 )
                 bible.openInterlinearWord(object)
                 XCTAssertEqual(workspace.studyPopup?.content?.reference, "H853")
-                XCTAssertEqual(workspace.studyPopup?.content?.searchTerm, term, "Genesis 1:\(verse)")
+                XCTAssertEqual(workspace.studyPopup?.content?.searchTerm, "H853", "Genesis 1:\(verse)")
             }
 
             // "to them" is in no lexicon. The word is still worth its popup.
@@ -7042,6 +7041,7 @@ final class AppStateStoresTests: XCTestCase {
             bible.openInterlinearWord(hallelujah)
             popup = try XCTUnwrap(workspace.studyPopup)
             XCTAssertEqual(popup.entries.map(\.reference), ["H1984", "H3050"])
+            XCTAssertEqual(popup.entries.map(\.searchTerm), ["H1984", "H3050"])
             XCTAssertEqual(popup.initial, 1)
 
             // A word of a Psalm's title belongs to no verse.
@@ -7049,18 +7049,12 @@ final class AppStateStoresTests: XCTestCase {
             bible.openInterlinearWord(try words(0, in: workspace)[0])
             XCTAssertEqual(workspace.studyPopup?.word?.word.verse, 0)
             XCTAssertEqual(workspace.studyPopup?.word?.chapterRef, "Psalms 3")
-            // The KJV's tags for a title are its first verse's.
             XCTAssertEqual(workspace.studyPopup?.content?.searchTerm, "H4210")
 
             workspace.displayChapter("John 3", polling: .bible, restore: .verse)
             bible.openInterlinearWord(try words(16, in: workspace)[4])
             XCTAssertEqual(workspace.studyPopup?.word?.script, .greek)
             XCTAssertEqual(workspace.studyPopup?.entries.map(\.reference), ["G2316"])
-            // The KJV's marker for this "not" is on no English word, and the
-            // search finds the verse by it all the same.
-            let not = try XCTUnwrap(try words(27, in: workspace).first { $0.strongs == ["G3756"] })
-            bible.openInterlinearWord(not)
-            XCTAssertEqual(workspace.studyPopup?.content?.searchTerm, "G3756")
 
             // A KJV word's popup has no original word over it.
             bible.handle(link: .strongsWord(numbers: ["G2316"]))

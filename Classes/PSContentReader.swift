@@ -314,16 +314,6 @@ final class PSContentReader: NSObject {
                               bookName: book.longName, chapter: chapter)
     }
 
-    /// The Strong's numbers a search finds each verse of `ref`'s chapter by,
-    /// keyed and empty as `wordMaps` is. More than its word map has: a marker
-    /// that stands on no English word is here and not there.
-    func lemmas(module: String, ref: String) -> [Int: String] {
-        guard let store, let resolver,
-              let (book, chapter) = resolver.resolve(ref: ref) else { return [:] }
-        return store.lemmas(module: module, bookOsis: book.osisName,
-                            bookName: book.longName, chapter: chapter)
-    }
-
     /// The empty-chapter fallback, byte-identical to the engine's. The
     /// parenthesised ref is the chapter part of the key text, e.g. "Genesis 1".
     private func emptyChapterBody(bookName: String, chapter: Int) -> String {

@@ -780,23 +780,6 @@ final class PSContentStore: NSObject {
     /// holds the result to every verse of every chapter.
     func wordMaps(module: String, bookOsis: String, bookName: String,
                   chapter: Int) -> [Int: String] {
-        plainTextField(2, module: module, bookOsis: bookOsis, bookName: bookName,
-                       chapter: chapter)
-    }
-
-    /// Every verse's `lemmas` in one chapter, keyed and found as `wordMaps` are:
-    /// every number the verse's markers carry, an H number in both its forms, and
-    /// a Greek word's inflected form after its number. It is the column a Strong's
-    /// search matches.
-    func lemmas(module: String, bookOsis: String, bookName: String,
-                chapter: Int) -> [Int: String] {
-        plainTextField(1, module: module, bookOsis: bookOsis, bookName: bookName,
-                       chapter: chapter)
-    }
-
-    /// One field of `plain_texts`' three, for every verse of a chapter.
-    private func plainTextField(_ field: Int, module: String, bookOsis: String,
-                                bookName: String, chapter: Int) -> [Int: String] {
         queue.sync {
             guard let slots = statement(
                 "SELECT ordinal, entry_count FROM chapters"
@@ -847,8 +830,8 @@ final class PSContentStore: NSObject {
                     Self.fail("plain_texts \(module): text_id \(textID) is not a 3-field row")
                     continue
                 }
-                let text = fields[slot][field]
-                if !text.isEmpty { out[verse] = text }
+                let map = fields[slot][2]
+                if !map.isEmpty { out[verse] = map }
             }
             return out
         }
