@@ -5066,7 +5066,7 @@ final class AppStateStoresTests: XCTestCase {
             func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15)) }
             settle()
 
-            func scrollView(in view: UIView) -> UIScrollView? {
+            @MainActor func scrollView(in view: UIView) -> UIScrollView? {
                 if let view = view as? UIScrollView { return view }
                 return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
             }
