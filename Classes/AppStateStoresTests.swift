@@ -5067,8 +5067,8 @@ final class AppStateStoresTests: XCTestCase {
             settle()
 
             func scrollView(in view: UIView) -> UIScrollView? {
-                (view as? UIScrollView)
-                    ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+                if let view = view as? UIScrollView { return view }
+                return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
             }
             let scroll = try XCTUnwrap(scrollView(in: window))
             XCTAssertGreaterThan(scroll.contentSize.height * window.traitCollection.displayScale,
@@ -5122,8 +5122,8 @@ final class AppStateStoresTests: XCTestCase {
             window.isHidden = false
             defer { window.isHidden = true }
             func scrollView(in view: UIView) -> UIScrollView? {
-                (view as? UIScrollView)
-                    ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+                if let view = view as? UIScrollView { return view }
+                return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
             }
             func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
             settle()
