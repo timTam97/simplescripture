@@ -344,7 +344,8 @@ final class PSContentReader: NSObject {
     /// the casing and zero-padding rules.
     ///
     /// The mistakes in the modules' text are put right here, above the store, whose
-    /// tests hold it to the text as it was captured.
+    /// tests hold it to the text as it was captured. Every surface that shows an
+    /// entry reads it here.
     @objc(dictionaryEntryForModule:key:)
     func dictionaryEntry(module: String, key: String) -> String? {
         guard let entry = store?.dictEntry(module: module, key: key) else { return nil }
@@ -352,7 +353,7 @@ final class PSContentReader: NSObject {
             return PSLexiconText.repairedGrammarEntry(entry) { store?.dictEntry(module: module, key: $0) }
         }
         if module == BundledModules.strongsHebrew {
-            return PSLexiconText.repairedHebrewTransliteration(entry)
+            return HebrewLexiconCommas.restored(in: PSLexiconText.repairedHebrewTransliteration(entry))
         }
         return entry
     }

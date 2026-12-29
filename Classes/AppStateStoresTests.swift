@@ -8004,6 +8004,36 @@ final class AppStateStoresTests: XCTestCase {
         }
     }
 
+    /// A Hebrew entry is repaired wherever it is shown: from a marker, a KJV word
+    /// or an original word, by a cross-link out of either lexicon, and in the
+    /// Library's dictionary.
+    @MainActor
+    func testEverySurfaceShowsAHebrewEntryWithItsCommas() throws {
+        var shown: [String: String?] = [:]
+        try withInterlinearOn { _, workspace in
+            let bible = workspace.bible
+            bible.handle(link: .strongs(type: "Hebrew", value: "01254"))
+            shown["marker"] = workspace.studyPopup?.content?.entryHTML
+            bible.handle(link: .strongsWord(numbers: ["H01254"]))
+            shown["word"] = workspace.studyPopup?.content?.entryHTML
+            workspace.displayChapter("Genesis 1", polling: .bible, restore: .verse)
+            bible.openInterlinearWord(try words(1, in: workspace)[1])
+            shown["original word"] = workspace.studyPopup?.content?.entryHTML
+            workspace.studyPopup = nil
+        }
+        shown["cross-link"] = PSInfoPopupContent.lexiconEntry(
+            module: BundledModules.strongsHebrew, key: "01254", allowsSearch: false
+        )?.entryHTML
+        shown["dictionary"] = DictionaryStore(defaults: defaults)
+            .entry(module: BundledModules.strongsHebrew, key: "01254").html
+
+        XCTAssertEqual(shown.count, 5)
+        for (surface, html) in shown {
+            let html = try XCTUnwrap(html, surface)
+            XCTAssertTrue(html.contains("<i>select</i>, <i>feed</i>"), "\(surface): \(html)")
+        }
+    }
+
     /// Only an unlinked word triggers missed-tap feedback. A link can claim
     /// the touch on either side of the tap gesture's callback.
     @MainActor
