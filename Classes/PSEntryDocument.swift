@@ -34,8 +34,8 @@
 //  because `AttributedString.link` is the only way SwiftUI makes a span of `Text`
 //  tappable.
 //
-//  `PSInfoPopupContent`'s lemma/transliteration parser reads the raw entry; it is
-//  content, not presentation.
+//  `PSInfoPopupContent`'s lemma/transliteration parser reads the entry's HTML, not
+//  this document; it is content, not presentation.
 //
 
 import Foundation
@@ -343,14 +343,22 @@ enum PSEntryDocumentBuilder {
 
 /// Puts back the commas that StrongsRealHebrew lost.
 ///
-/// The module writes some of its commas as a "6", and 124 of those 131 have a
-/// line break after them: "<i>select</i>6<br /><i>feed</i>" is Strong's "select,
-/// feed" (H1254). The entries captured from the SWORD engine show that the module
-/// itself is damaged, and the store cannot be baked again, so an entry is repaired
-/// as it is read (`PSContentReader.dictionaryEntry`). The other lexicons have
-/// their commas.
+/// The module writes a comma in two other ways:
+///  * As braces round the word it follows: "{choose} create ({creator}) cut" is
+///    Strong's "choose, create (creator), cut" (H1254). 21,905 of them, in 6,473 of
+///    the 8,674 entries.
+///  * As a "6", and 124 of those 131 have a line break after them:
+///    "<i>select</i>6<br /><i>feed</i>" is "select, feed" (H1254).
 ///
-/// Checked against openscriptures' Strong's Hebrew dictionary (2026-12-29).
+/// 33 commas are left as they were, all of them between digits. The entries
+/// captured from the SWORD engine show that the module itself is damaged, and the
+/// store cannot be baked again, so an entry is repaired as it is read
+/// (`PSContentReader.dictionaryEntry`). The other lexicons have their commas, and
+/// braces of their own in the Greek one: "{ho}" is a transliteration.
+///
+/// Checked against openscriptures' Strong's Hebrew dictionary (2026-12-29): of the
+/// 18,834 commas this writes between two words both have, 18,710 are there. In
+/// place of the other 124 it has a semicolon or a full stop (41) or nothing (83).
 enum HebrewLexiconCommas {
 
     static func restored(in html: String) -> String {
@@ -385,7 +393,8 @@ enum HebrewLexiconCommas {
         /// to read on from.
         func writeComma(at start: Int) -> Int {
             var index = start
-            // What closes with the word goes ahead of its comma: "fenced (city),".
+            // What closes with the word goes ahead of its comma: "({creator})" is
+            // "(creator),".
             while index < source.count {
                 if source[index] == UInt8(ascii: ")") || source[index] == UInt8(ascii: "]") {
                     out.append(source[index])
@@ -417,6 +426,14 @@ enum HebrewLexiconCommas {
                 followsClosingTag = source[index...].starts(with: "</".utf8)
                 index = end
                 continue
+            case UInt8(ascii: "{"):
+                index += 1
+            case UInt8(ascii: "}"):
+                // Nothing in the braces: the comma goes to the word before them.
+                if index > 0, source[index - 1] == UInt8(ascii: "{") {
+                    while out.last == UInt8(ascii: " ") { out.removeLast() }
+                }
+                index = writeComma(at: index + 1)
             case UInt8(ascii: "6") where isMangledComma(index):
                 index += 1
                 // The line break is part of the damage.

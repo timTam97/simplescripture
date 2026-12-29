@@ -1029,8 +1029,8 @@ final class AppStateStoresTests: XCTestCase {
         )
     }
 
-    /// A Library dictionary entry is the entry as stored, not a page built around
-    /// it.
+    /// A Library dictionary entry is the entry as the reader's store returns it, not
+    /// a page built around it.
     ///
     /// `PSEntryDocumentBuilder` drops an entry's own key anchor only when the
     /// anchor is the first thing in its input. Wrapped the way the WebView page was
@@ -8014,8 +8014,11 @@ final class AppStateStoresTests: XCTestCase {
             let bible = workspace.bible
             bible.handle(link: .strongs(type: "Hebrew", value: "01254"))
             shown["marker"] = workspace.studyPopup?.content?.entryHTML
+            // Cleared each time, or a surface that opens nothing shows the last one's.
+            workspace.studyPopup = nil
             bible.handle(link: .strongsWord(numbers: ["H01254"]))
             shown["word"] = workspace.studyPopup?.content?.entryHTML
+            workspace.studyPopup = nil
             workspace.displayChapter("Genesis 1", polling: .bible, restore: .verse)
             bible.openInterlinearWord(try words(1, in: workspace)[1])
             shown["original word"] = workspace.studyPopup?.content?.entryHTML
@@ -8030,7 +8033,8 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(shown.count, 5)
         for (surface, html) in shown {
             let html = try XCTUnwrap(html, surface)
-            XCTAssertTrue(html.contains("<i>select</i>, <i>feed</i>"), "\(surface): \(html)")
+            XCTAssertTrue(html.contains("(a wood), <i>select</i>, <i>feed</i>"),
+                          "\(surface): \(html)")
         }
     }
 

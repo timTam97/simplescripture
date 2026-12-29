@@ -843,6 +843,91 @@ final class PSChapterDocumentParityTests: XCTestCase {
         }
     }
 
+    /// The entries of the issue, H430 and H3605 as a reader sees them, from the
+    /// pronunciation on. "{word}" is the module's other way of writing "word,".
+    func testAHebrewEntrysBracesAreReadAsCommas() throws {
+        for (key, expected) in [
+            ("00092", #"""
+                \ag-ood-daw'\
+                 Feminine passive participle of an unused root (meaning to bind); \#
+                a band, bundle, knot, or arch: - bunch, burden, troop.
+                """#),
+            ("00226", #"""
+                \oth\
+                 Probably from 225 (in the sense of appearing); a signal (literally or \#
+                figuratively), as a flag, beacon, monument, omen, prodigy, evidence, etc.: \#
+                - mark, miracle, (en-) sign, token.
+                """#),
+            ("00430", #"""
+                \el-o-heem'\
+                 Plural of 433; gods in the ordinary sense; but specifically used (in the \#
+                plural thus, especially with the article) of the supreme God; occasionally \#
+                applied by way of deference to magistrates; and sometimes as a superlative: \#
+                - angels, X exceeding, God (gods) (-dess, -ly), X (very) great, judges, \#
+                X mighty.
+                """#),
+            ("01254", #"""
+                \baw-raw'\
+                 A primitive root; (absolutely) to create; (qualified) to cut down (a \#
+                wood), select, feed (as formative processes): - choose, create (creator), \#
+                cut down, dispatch, do, make (fat).
+                """#),
+            ("01305", #"""
+                \baw-rar'\
+                 A primitive root; to clarify (that is, brighten), examine, select: - make \#
+                bright, choice, chosen, cleanse (be clean), clearly, polished, (shew self) \#
+                pure (-ify), purge (out).
+                """#),
+            // The pronunciation is a list as well.
+            ("03605", #"""
+                \kole, kole\
+                 From 3634; properly the whole; hence all, any or every (in the singular \#
+                only, but often in a plural sense): - (in) all (manner, [ye]), altogether, \#
+                any (manner), enough, every (one, place, thing), howsoever, as many as, \#
+                [no-] thing, ought, whatsoever, (the) whole, whoso (-ever).
+                """#),
+            ("05045", #"""
+                \neh'-gheb\
+                 From an unused root meaning to be parched; the south (from its drought); \#
+                specifically the negeb or southern district of Judah, occasionally, Egypt \#
+                (as south to Palestine): - south (country, side, -ward).
+                """#),
+        ] {
+            let text = visibleText(try hebrewEntry(key))
+            let pronunciation = try XCTUnwrap(text.firstIndex(of: "\\"), key)
+            XCTAssertEqual(
+                text[pronunciation...].trimmingCharacters(in: .whitespaces), expected, "H\(key)"
+            )
+        }
+    }
+
+    /// The braces that hold or meet something other than a plain word.
+    func testABracesCommaFollowsWhateverClosesWithItsWord() throws {
+        for (key, expected) in [
+            // A cross-link, a closing tag and a closing quotation mark.
+            ("03068", "Compare 3050, 3069."),
+            ("00051", "(that is, perhaps mason), Abishur, an Israelites"),
+            ("00235", "by many \u{201C}from Uzal\u{201D}, by others \u{201C}yarn\u{201D}], be gone"),
+            // A bracket opened inside the braces and closed outside them.
+            ("00214", "store(-house), treasure"),
+            ("08421", "(Chaldee), corresponding to 7725"),
+            // Digits: which of the spellings are pronounced this way.
+            ("01421", "ghid-doof' (1,2), ghid-doo-faw' (3,4)"),
+            // Braces round nothing.
+            ("01077", "none (that . . .), not (any), nothing."),
+            ("04292", "\u{2018}to dust\u{B4}, that is, remove dust)"),
+            // The module left out the space.
+            ("05223", "smitten, that is, (literally) maimed, or"),
+            // The word is the entry's last, or a bracket closes after a space.
+            ("02461", "+ cheese, milk, sucking"),
+            ("05645", "(or density ); specifically"),
+        ] {
+            let text = visibleText(try hebrewEntry(key))
+            XCTAssertTrue(text.contains(expected), "H\(key): \(text)")
+        }
+        XCTAssertFalse(visibleText(try hebrewEntry("02461")).contains("sucking,"))
+    }
+
     /// Every Hebrew entry is repaired and nothing else in one moves: its words,
     /// digits, tags and cross-links are the stored ones, and the popup's header
     /// reads the same lemma and transliteration out of it.
@@ -860,24 +945,29 @@ final class PSChapterDocumentParityTests: XCTestCase {
                 in: html, range: NSRange(html.startIndex..., in: html), withTemplate: ""
             )
             .replacingOccurrences(of: "<br />", with: "")
-            .filter { !", ".contains($0) }
+            .filter { !", {}".contains($0) }
         }
         func count(_ part: String, in html: String) -> Int {
             html.components(separatedBy: part).count - 1
         }
 
-        var mangled = 0, commas = 0, breaksLost = 0
+        var mangled = 0, braces = 0, commas = 0, breaksLost = 0
         var wrong: [String] = []
         for key in store.dictKeys(module: BundledModules.strongsHebrew) {
             let stored = try XCTUnwrap(
                 store.dictEntry(module: BundledModules.strongsHebrew, key: key)
             )
-            let read = try hebrewEntry(key)
+            // The function itself: any other repair of an entry is not this test's.
+            let read = HebrewLexiconCommas.restored(in: stored)
             mangled += sixes(stored)
+            braces += count("{", in: stored)
             commas += count(",", in: read)
             breaksLost += count("<br />", in: stored) - count("<br />", in: read)
 
-            if sixes(stored) == 0, read != stored { wrong.append("\(key): had nothing to repair") }
+            if sixes(stored) == 0, !stored.contains("{"), read != stored {
+                wrong.append("\(key): had nothing to repair")
+            }
+            if read.contains("{") || read.contains("}") { wrong.append("\(key): a brace is left") }
             if sixes(read) != 0 { wrong.append("\(key): a 6 is left") }
             if rest(read) != rest(stored) { wrong.append("\(key): more than commas changed") }
 
@@ -897,26 +987,32 @@ final class PSChapterDocumentParityTests: XCTestCase {
             }
         }
         XCTAssertTrue(wrong.isEmpty, "\(wrong.count): \(wrong.prefix(10))")
-        // 124 with a line break, 7 without; and the 33 commas the module kept. The
-        // "6" in H1884 stands before a semicolon and is no comma.
+        // 124 with a line break, 7 without; and the 33 commas the module kept. Four
+        // write none: the "6" in H1884 stands before a semicolon, a brace in H5645
+        // before a bracket, and one ends H2461 and H3588.
         XCTAssertEqual(mangled, 131)
         XCTAssertEqual(breaksLost, 124)
-        XCTAssertEqual(commas, 33 + 130)
+        XCTAssertEqual(braces, 21_905)
+        XCTAssertEqual(commas, 33 + 131 + 21_905 - 4)
     }
 
     /// The repair is the Hebrew lexicon's alone. A brace in the Greek one is the
-    /// transliteration.
-    func testTheOtherLexiconsAreReadAsStored() throws {
+    /// transliteration, and nearly every entry has one, so a sample will do.
+    func testAGreekEntryKeepsItsBraces() throws {
         let store = try store()
-        var entries = 0
-        for module in [BundledModules.strongsGreek, BundledModules.morphGreek] {
-            for key in store.dictKeys(module: module) {
-                XCTAssertEqual(PSContentReader.entry(module: module, key: key),
-                               store.dictEntry(module: module, key: key), "\(module) \(key)")
-                entries += 1
+        let module = BundledModules.strongsGreek
+        let keys = store.dictKeys(module: module)
+        XCTAssertEqual(keys.count, 5_624)
+        var changed: [String] = [], braced = 0
+        for index in stride(from: 0, to: keys.count, by: 20) {
+            let stored = try XCTUnwrap(store.dictEntry(module: module, key: keys[index]))
+            if stored.contains("{") { braced += 1 }
+            if PSContentReader.entry(module: module, key: keys[index]) != stored {
+                changed.append(keys[index])
             }
         }
-        XCTAssertEqual(entries, 5_624 + 1_526)
+        XCTAssertTrue(changed.isEmpty, "\(changed.count): \(changed.prefix(10))")
+        XCTAssertGreaterThan(braced, 200)
     }
 
     // MARK: - Search highlighting

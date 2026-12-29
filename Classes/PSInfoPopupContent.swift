@@ -180,11 +180,12 @@ final class PSInfoPopupContent: NSObject {
 
         // Transliteration. Greek renders `θεός [QEO/S] {theós} \…\` — the
         // transliteration is the `{…}` immediately after the bracket group.
-        // Hebrew renders `חשך [chôshek] \…\ … {misery} …` — the transliteration
-        // is *inside* the brackets, and any `{…}` later on is a gloss in the
-        // definition, not a transliteration. So: prefer a `{…}` right after the
-        // closing `]`; otherwise fall back to the bracket content when it reads
-        // like a transliteration (has a lowercase letter, i.e. not Greek beta-code).
+        // Hebrew renders `חשך [chôshek] \…\ … misery, …` — the transliteration
+        // is *inside* the brackets, and there are no braces: the module's own were
+        // commas, and are read as such (`HebrewLexiconCommas`). So: prefer a `{…}`
+        // right after the closing `]`; otherwise fall back to the bracket content
+        // when it reads like a transliteration (has a lowercase letter, i.e. not
+        // Greek beta-code).
         var transliteration: String? = nil
         if let closeBracket = matchingCloseBracket(in: body, openBracket: openBracket) {
             let afterBracket = body[body.index(after: closeBracket)...]
