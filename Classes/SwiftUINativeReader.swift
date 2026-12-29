@@ -1030,6 +1030,19 @@ private extension View {
         }
     }
 
+    /// Reports a part of a flowing paragraph that shows no verse, a heading or the
+    /// space under the text, while it is at the top (`ReaderPaneModel.gapAtTop`).
+    func reportsGapAtTop(nextTo verse: Int, pane: ReaderPaneModel,
+                         surface: Int) -> some View {
+        onGeometryChange(for: Bool.self) { proxy in
+            let frame = proxy.frame(in: .scrollView)
+            return frame.minY <= 1 && frame.maxY > 1
+        } action: { _, isTopmost in
+            guard isTopmost else { return }
+            pane.gapAtTop(nextTo: verse, from: surface)
+        }
+    }
+
     /// Routes taps on the links in this view's text to the pane.
     ///
     /// Links reach the string as `pslink://` URLs and are turned back into typed
@@ -1598,6 +1611,8 @@ private struct ParagraphRow: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(paragraph.headings.enumerated()), id: \.offset) { _, heading in
                 HeadingRow(heading: heading, pane: pane, style: style)
+                    .reportsGapAtTop(nextTo: paragraph.verses.first?.number ?? 1,
+                                     pane: pane, surface: surface)
             }
             // A paragraph can be the intro alone, with its title hoisted into the
             // heading above and no text left: 117 psalms open `PSALM n.` and then
@@ -1617,7 +1632,12 @@ private struct ParagraphRow: View {
                         pane: pane,
                         surface: surface
                     )
-                    .padding(.bottom, style.fontSize * 0.55)
+                // The space between two paragraphs, a view so that it can be asked
+                // where it is.
+                Color.clear
+                    .frame(height: style.fontSize * 0.55)
+                    .reportsGapAtTop(nextTo: paragraph.verses.last?.number ?? 1,
+                                     pane: pane, surface: surface)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

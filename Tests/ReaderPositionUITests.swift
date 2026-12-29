@@ -287,7 +287,14 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
     /// relaunch, where the gutter puts it at x 16.
     ///
     /// Flowing, because with a row per verse a launch goes to the saved verse and
-    /// hands SwiftUI no offset (`testARelaunchOpensOnTheVerseBeingRead`).
+    /// hands SwiftUI no offset (`testARelaunchOpensOnTheVerseBeingRead`). And the
+    /// reader is dragged on into the paragraph before the first launch. Left at
+    /// its top, the moved page shows a later verse than the one saved, the launch
+    /// goes back to the paragraph's row for it, and the gutter comes back with
+    /// that: the test passed with the offset left in.
+    ///
+    /// For an iPhone. On an iPad Pro 11-inch (M5) it passes with the offset left in
+    /// too.
     ///
     /// Judged by the gutter. The raw offset moves the text sideways and down
     /// together, so a paragraph standing at the gutter is a reader that was not
@@ -306,9 +313,6 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
         // the chapter for an iPad's page to bring it to the top.
         selectGenesisChapter(1, verse: 9)
         XCTAssertTrue(app.links["pslink://versemenu/9"].waitForExistence(timeout: 5))
-        let paragraph = app.staticTexts.containing(
-            .link, identifier: "pslink://versemenu/9"
-        ).firstMatch
         let picked = try XCTUnwrap(
             try verseAtTheTopOfTheReader(),
             "The reader shows no verse number after picking Genesis 1:9."
@@ -318,7 +322,34 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             "Picking Genesis 1:9 did not put it at the top of the reader, so "
                 + "there is no position deep in the chapter to restore."
         )
-        let gutter = paragraph.frame.minX
+        // Held still before it lifts, so that it does not coast.
+        let reader = app.descendants(matching: .any)
+            .matching(identifier: "reading.chapter-content")
+            .firstMatch
+        let finger = reader.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)
+        )
+        finger.press(
+            forDuration: 0.05,
+            thenDragTo: finger.withOffset(CGVector(dx: 0, dy: -260)),
+            withVelocity: .slow, thenHoldForDuration: 0.5
+        )
+        let left = try XCTUnwrap(
+            try verseAtTheTopOfTheReader(),
+            "The reader shows no verse number after the drag."
+        )
+        XCTAssertGreaterThan(
+            left.verse, 9,
+            "The drag did not move the reader into the paragraph."
+        )
+
+        /// The left edge of the paragraph that has `verse` in it.
+        @MainActor func leftEdge(ofTheParagraphWith verse: Int) -> CGFloat {
+            app.staticTexts.containing(
+                .link, identifier: "pslink://versemenu/\(verse)"
+            ).firstMatch.frame.minX
+        }
+        let gutter = leftEdge(ofTheParagraphWith: left.verse)
         XCTAssertGreaterThan(
             gutter, 8,
             "The text stands at the screen edge before anything is restored, so "
@@ -352,12 +383,13 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
                 "Relaunch \(launch) opened at the top of the chapter, so no "
                     + "position was restored and nothing here was tested."
             )
+            let edge = leftEdge(ofTheParagraphWith: restored.verse)
             XCTAssertEqual(
-                paragraph.frame.minX, gutter, accuracy: 1,
+                edge, gutter, accuracy: 1,
                 "After relaunch \(launch) and a trip to the Home Screen, the "
-                    + "paragraph being read is at x \(paragraph.frame.minX) where "
-                    + "the gutter put it at \(gutter): the restored offset was "
-                    + "applied again as a raw content offset."
+                    + "paragraph being read is at x \(edge) where the gutter put it "
+                    + "at \(gutter): the restored offset was applied again as a raw "
+                    + "content offset."
             )
         }
     }
