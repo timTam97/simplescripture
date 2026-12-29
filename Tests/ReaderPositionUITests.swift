@@ -448,4 +448,63 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             "Verse 1 is not at the top of the reading area after the Bible's tap."
         )
     }
+
+    /// Turning the device at the top of a commentary chapter leaves its summary
+    /// there, there and back.
+    ///
+    /// Issue #42. The summary and the record under it are both verse 1, and the
+    /// turn went to the record. MEASURED (2026-12-29, iOS 27.3, iPhone 18 Pro,
+    /// 18 pt) before the fix: the summary of Genesis 1 ended at the navigation
+    /// bar's foot, all 497 pt of it scrolled off.
+    ///
+    /// The top is reached by paging back into the chapter. The chapter comes by a
+    /// link, and the chevrons are in the navigation bar on an iPad too, so this
+    /// runs on either.
+    @MainActor
+    func testTurningTheDeviceAtTheTopOfTheCommentaryKeepsItsSummary() throws {
+        addTeardownBlock { @MainActor in
+            XCUIDevice.shared.orientation = .portrait
+        }
+        app.terminate()
+        XCUIDevice.shared.orientation = .portrait
+        // Rotation Lock is a saved setting, and a locked app does not turn.
+        relaunchWithMarkersOff(
+            app.launchArguments + ["-rotationLockedPosition", "0"],
+            versePerLine: true, headings: false
+        )
+        // Launches the app again with the link.
+        app.open(URL(string: "sword://Bible/Genesis%202:4?type=commentary")!)
+        let reference = app.buttons["reading.reference-picker"]
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 2", timeout: 20))
+        app.buttons["reading.previous-chapter"].tap()
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 1", timeout: 5))
+
+        let summary = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@",
+                        "Genesis is a name taken from the Greek")
+        ).firstMatch
+        @MainActor func assertAtTheTop(_ place: String) {
+            let atTheTop = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in
+                    summary.exists && abs(
+                        summary.frame.minY - self.app.navigationBars.firstMatch.frame.maxY
+                    ) <= 10
+                },
+                object: nil
+            )
+            let outcome = XCTWaiter().wait(for: [atTheTop], timeout: 5)
+            let rest = summary.exists
+                ? "starts at y \(summary.frame.minY)" : "is not in the hierarchy"
+            XCTAssertEqual(
+                outcome, .completed,
+                "\(place), the summary \(rest), with the reading area starting at y "
+                    + "\(app.navigationBars.firstMatch.frame.maxY)."
+            )
+        }
+        assertAtTheTop("Paged into Genesis 1")
+        turnTheDevice(to: .landscapeLeft)
+        assertAtTheTop("Turned to landscape")
+        turnTheDevice(to: .portrait)
+        assertAtTheTop("Turned back to portrait")
+    }
 }

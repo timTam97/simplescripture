@@ -8780,6 +8780,368 @@ final class AppStateStoresTests: XCTestCase {
                            + "reader back to the linked verse.")
     }
 
+    // MARK: The commentary's summary
+
+    /// Runs a test that waits with every reading key put back after it.
+    /// `withPreservedReadingKeys` takes a synchronous closure.
+    @MainActor
+    private func withReadingKeysPutBack(
+        _ body: @MainActor (UserDefaults) async throws -> Void
+    ) async rethrows {
+        let standard = UserDefaults.standard
+        let keys = [Defaults.lastRef, Defaults.bibleVersePosition,
+                    Defaults.commentaryVersePosition,
+                    "bibleScrollPosition", "commentaryScrollPosition"]
+        let saved = keys.map { standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value {
+                    standard.set(value, forKey: key)
+                } else {
+                    standard.removeObject(forKey: key)
+                }
+            }
+        }
+        try await body(standard)
+    }
+
+    /// A commentary pane showing a chapter that opens with a summary, row 0,
+    /// above its records for verses 1, 3 and 14.
+    @MainActor
+    private func paneWithASummary() -> ReaderPaneModel {
+        let pane = ReaderPaneModel(mode: .commentary)
+        pane.versePerLine = true
+        pane.document = ChapterDocument(verses: [0, 1, 3, 14].map {
+            ChapterVerse(number: $0, runs: [InlineRun(text: "Text of its own.")])
+        })
+        return pane
+    }
+
+    /// A report from `pane`'s scroll view, and from the row at its top if that
+    /// has something to say. A summary reports itself as verse 0.
+    @MainActor
+    private func report(_ pane: ReaderPaneModel, at offset: CGFloat, row: Int?) {
+        pane.scrollOffsetChanged(
+            ReaderScrollSample(offset: offset, contentHeight: 6110, containerHeight: 675),
+            from: pane.scrollSurface
+        )
+        if let row { pane.topmostVerseChanged(row, from: pane.scrollSurface) }
+    }
+
+    /// A commentary at the summary its chapter opens with stays there through a
+    /// rotation and through the bars settling.
+    ///
+    /// Issue #42. The summary and the record under it are both verse 1 to the
+    /// pane and to its keys, and verse 1 names the record. MEASURED (iOS 27.3,
+    /// MHCC Genesis 1, 18 pt): a rotation at the top of the chapter scrolled the
+    /// summary's 497 pt off, however the top had been reached.
+    ///
+    /// Fails with `restingRow` answering with verse 1's row.
+    @MainActor
+    func testASizeChangeKeepsACommentaryOnItsSummary() async {
+        await withReadingKeysPutBack { standard in
+            let turns = { for _ in 0..<10 { await Task.yield() } }
+            @MainActor func restore(_ pane: ReaderPaneModel,
+                                    _ restore: ReaderPaneModel.PaneRestore) {
+                pane.pendingRestore = restore
+                pane.applyPendingWork()
+            }
+            let waysToTheTop: [(name: String, go: @MainActor (ReaderPaneModel) -> Void)] = [
+                ("a page turn", { restore($0, .chapterStart) }),
+                ("a chapter opened with no place", { restore($0, .none) }),
+                ("a launch at offset 0", { restore($0, .offset(0)) }),
+                ("a tap on the Read tab", { $0.scrollToChapterTop() }),
+                ("a finger", { pane in
+                    self.report(pane, at: 2700, row: 14)
+                    pane.userBeganScrolling()
+                    self.report(pane, at: 497, row: 1)
+                    self.report(pane, at: 0, row: 0)
+                }),
+            ]
+            for way in waysToTheTop {
+                for widthChanged in [true, false] {
+                    let pane = paneWithASummary()
+                    way.go(pane)
+                    await turns()
+                    await sizeChange(pane, widthChanged: widthChanged)
+                    XCTAssertEqual(
+                        targetRow(of: pane), 0,
+                        "At the top of the chapter by \(way.name), a size change (width "
+                            + "changed: \(widthChanged)) went past the summary."
+                    )
+                }
+            }
+
+            // Part-way down it, and turned: its own top, as any other row's, which
+            // is then the place saved. Read on the turn it is written.
+            let reading = paneWithASummary()
+            report(reading, at: 300, row: 0)
+            XCTAssertEqual(standard.string(forKey: "commentaryScrollPosition"), "300")
+            reading.prepareForSizeChange()
+            reading.restoreAfterSizeChange(widthChanged: true)
+            XCTAssertEqual(standard.string(forKey: "commentaryScrollPosition"), "0",
+                           "The old width's offset was left saved for the next launch.")
+            XCTAssertEqual(standard.string(forKey: Defaults.commentaryVersePosition), "1")
+            await turns()
+            XCTAssertEqual(targetRow(of: reading), 0)
+
+            // The same after a launch. The summary was at the top before the offset
+            // was restored, and says nothing when it lands.
+            for (verse, row) in [("1", 0), ("14", nil)] as [(String, Int?)] {
+                standard.set("300", forKey: "commentaryScrollPosition")
+                standard.set(verse, forKey: Defaults.commentaryVersePosition)
+                let launched = paneWithASummary()
+                restore(launched, .offset(300))
+                report(launched, at: 0, row: 0)
+                await turns()
+                report(launched, at: 300, row: nil)
+                await sizeChange(launched, widthChanged: true)
+                XCTAssertEqual(targetRow(of: launched), row,
+                               "Relaunched part-way down, with verse \(verse) saved.")
+            }
+
+            // The record for verse 1 is another row, and is kept as it was.
+            let record = paneWithASummary()
+            report(record, at: 497, row: 1)
+            await sizeChange(record, widthChanged: true)
+            XCTAssertEqual(targetRow(of: record), 1,
+                           "Reading the record for verse 1, a rotation went to the summary.")
+        }
+    }
+
+    /// The top of the chapter is the summary, whichever row reported last.
+    ///
+    /// The reports are those of a tap on the Read tab with the commentary at its
+    /// record for verse 14 (MEASURED, iOS 27.3). Its scroll jumps to the top and
+    /// back before it sets off, and the summary reports only then. Before this,
+    /// text made larger there, or a turn, went to the record under it in 8 runs of
+    /// 24.
+    ///
+    /// Fails with offset 0 not taken for the summary's.
+    @MainActor
+    func testTheTopOfTheChapterIsTheSummaryWhicheverRowReportedLast() async {
+        await withReadingKeysPutBack { _ in
+            let pane = paneWithASummary()
+            report(pane, at: 2249, row: 14)
+            pane.scrollToChapterTop()
+            report(pane, at: 0, row: 0)
+            report(pane, at: 2249, row: 14)
+            report(pane, at: 1900, row: 3)
+            report(pane, at: 1195, row: 1)
+            for offset in [625, 188, 31, 2] { report(pane, at: CGFloat(offset), row: nil) }
+            XCTAssertEqual(pane.verseRestore(1, of: nil), .summary)
+            // Part-way down it as well, which is no row's news.
+            report(pane, at: 300, row: nil)
+            await sizeChange(pane, widthChanged: true)
+            XCTAssertEqual(targetRow(of: pane), 0,
+                           "A turn went past the summary the reader was at.")
+        }
+    }
+
+    /// A pane with no chapter is asked for no row.
+    ///
+    /// The commentary has none when the bars settle at launch. The row stayed in
+    /// its scroll position and SwiftUI went there once the chapter arrived:
+    /// left at the top of Genesis 1, the commentary opened after the next launch
+    /// 830 pt down, in the record for verse 1 (MEASURED, iOS 27.3, 3 launches
+    /// in 3).
+    @MainActor
+    func testASizeChangeAsksNothingOfAPaneWithNoChapter() async {
+        let pane = ReaderPaneModel(mode: .commentary)
+        for widthChanged in [false, true] {
+            await sizeChange(pane, widthChanged: widthChanged)
+            XCTAssertEqual(pane.scrollPosition, ScrollPosition(idType: Int.self))
+        }
+    }
+
+    /// Drawing the same chapter again, for another text size or a display toggle,
+    /// keeps the commentary on its summary: on screen, and behind the Bible,
+    /// where it is owed the chapter until it is next shown.
+    ///
+    /// Such a load restores the verse in the position key, and "1" is the summary
+    /// and the record under it alike (issue #42).
+    @MainActor
+    func testDrawingTheSameChapterAgainKeepsTheCommentaryOnItsSummary() async {
+        await withReadingKeysPutBack { standard in
+            let turns = { for _ in 0..<10 { await Task.yield() } }
+            standard.set("Genesis 1", forKey: Defaults.lastRef)
+            standard.set("1", forKey: Defaults.bibleVersePosition)
+            standard.set("1", forKey: Defaults.commentaryVersePosition)
+            let workspace = ReadingWorkspaceModel()
+            workspace.mode = .commentary
+            workspace.displayChapter("Genesis 1", polling: .commentary, restore: .none)
+            let commentary = workspace.commentary
+            XCTAssertEqual(commentary.document.verses.prefix(2).map(\.number), [0, 1],
+                           "MHCC's Genesis 1 no longer opens with a summary and a record.")
+
+            // On screen, and again while the first is still landing.
+            for _ in 1...2 {
+                await turns()
+                commentary.scrollPosition = ScrollPosition(idType: Int.self)
+                standard.set("1", forKey: Defaults.commentaryVersePosition)
+                workspace.redisplayWithDefaults()
+                await turns()
+                XCTAssertEqual(targetRow(of: commentary), 0,
+                               "Another text size went past the summary.")
+            }
+
+            // Behind the Bible, with a bookmark added before it is shown again.
+            workspace.mode = .bible
+            standard.set("1", forKey: Defaults.commentaryVersePosition)
+            workspace.redisplayWithDefaults()
+            XCTAssertEqual(commentary.pendingRestore, .summary)
+            workspace.redisplayAfterBookmarksChange()
+            XCTAssertEqual(commentary.pendingRestore, .summary)
+            workspace.mode = .commentary
+            await turns()
+            XCTAssertEqual(targetRow(of: commentary), 0,
+                           "Another text size chosen in the Bible moved the commentary.")
+
+            // At the record under it, the record is what is kept.
+            commentary.userBeganScrolling()
+            report(commentary, at: 497, row: 1)
+            standard.set("1", forKey: Defaults.commentaryVersePosition)
+            workspace.redisplayWithDefaults()
+            await turns()
+            XCTAssertEqual(targetRow(of: commentary), 1)
+
+            // The summary is a place in this chapter, and verse 1 of another is
+            // its record.
+            commentary.scrollToChapterTop()
+            workspace.mode = .bible
+            workspace.selectReference(bookName: "Genesis", chapter: 2, verse: 1)
+            XCTAssertEqual(commentary.pendingRestore, .verse(1))
+        }
+    }
+
+    /// What a pane that owes a render makes of the summary: an owed page turn
+    /// outlasts it, a verse named after it replaces it, and an offset does not.
+    @MainActor
+    func testTheSummaryGivesWayToAPageTurnAndToAVerse() {
+        withPreservedReadingKeys { _ in
+            let pane = paneWithASummary()
+            pane.deferRender(of: "Genesis 2", restore: .chapterStart)
+            pane.deferRender(of: "Genesis 2", restore: .summary)
+            XCTAssertEqual(pane.pendingRestore, .chapterStart)
+
+            for verse in [1, 3] {
+                let pane = paneWithASummary()
+                for keeping: ReaderPaneModel.PaneRestore in [.summary, .offset(0), .none] {
+                    pane.deferRender(of: "Genesis 1", restore: keeping)
+                    XCTAssertEqual(pane.pendingRestore, .summary)
+                }
+                pane.deferRender(of: "Genesis 1", restore: .verse(verse))
+                XCTAssertEqual(pane.pendingRestore, .verse(verse))
+            }
+        }
+    }
+
+    /// Whatever names verse 1 in the commentary opens it on the record for verse
+    /// 1, from the summary of the same chapter too: "View in Commentary", the
+    /// reference picker, and a route (a link, a search result, a bookmark).
+    ///
+    /// Fails with `showRoutedMode` or `deferRender` leaving the pane at its
+    /// summary.
+    @MainActor
+    func testNamingVerseOneOpensItsRecordAndNotTheSummary() async {
+        await withReadingKeysPutBack { standard in
+            let turns = { for _ in 0..<10 { await Task.yield() } }
+            // What `AppSession.open(_:)` does once it has the route.
+            @MainActor func follow(_ workspace: ReadingWorkspaceModel) {
+                standard.set("1", forKey: Defaults.bibleVersePosition)
+                standard.set("1", forKey: Defaults.commentaryVersePosition)
+                workspace.showRoutedMode(.commentary)
+                workspace.redisplay(pane: .commentary, restore: .verse)
+            }
+            let ways: [(name: String, go: @MainActor (ReadingWorkspaceModel) -> Void)] = [
+                ("View in Commentary", { workspace in
+                    workspace.mode = .bible
+                    workspace.showInCommentary(verse: 1)
+                }),
+                ("View in Commentary, after another text size", { workspace in
+                    workspace.mode = .bible
+                    workspace.redisplayWithDefaults()
+                    workspace.showInCommentary(verse: 1)
+                }),
+                ("the reference picker", { workspace in
+                    workspace.selectReference(bookName: "Genesis", chapter: 1, verse: 1)
+                }),
+                ("the reference picker in the Bible, between two text sizes", { workspace in
+                    workspace.mode = .bible
+                    workspace.redisplayWithDefaults()
+                    workspace.selectReference(bookName: "Genesis", chapter: 1, verse: 1)
+                    workspace.redisplayWithDefaults()
+                    workspace.mode = .commentary
+                }),
+                ("a link", follow),
+                ("a link from the Bible", { workspace in
+                    workspace.mode = .bible
+                    follow(workspace)
+                }),
+                ("a link straight after another text size", { workspace in
+                    workspace.redisplayWithDefaults()
+                    follow(workspace)
+                }),
+            ]
+            for way in ways {
+                standard.set("Genesis 1", forKey: Defaults.lastRef)
+                standard.set("1", forKey: Defaults.bibleVersePosition)
+                standard.set("1", forKey: Defaults.commentaryVersePosition)
+                let workspace = ReadingWorkspaceModel()
+                workspace.mode = .commentary
+                workspace.displayChapter("Genesis 1", polling: .commentary, restore: .none)
+                await turns()
+                report(workspace.commentary, at: 0, row: 0)
+                standard.set("1", forKey: Defaults.bibleVersePosition)
+                standard.set("1", forKey: Defaults.commentaryVersePosition)
+                way.go(workspace)
+                await turns()
+                XCTAssertEqual(targetRow(of: workspace.commentary), 1,
+                               "Verse 1 by \(way.name) opened on the summary.")
+            }
+
+            // A commentary that has never been shown is drawn at the top of the
+            // chapter first, on its way to the verse.
+            standard.set("Genesis 1", forKey: Defaults.lastRef)
+            let workspace = ReadingWorkspaceModel()
+            follow(workspace)
+            await turns()
+            XCTAssertEqual(targetRow(of: workspace.commentary), 1)
+        }
+    }
+
+    /// While a verse landing is open its row says where the pane is, and not a
+    /// row reported on the way: the summary is passed on the way to the record
+    /// under it, and the record on the way back up.
+    ///
+    /// Fails with `topmostVerseChanged` settling nothing for a report that keeps
+    /// the verse, and with `settleLandingPosition` leaving `restsOnSummary`.
+    @MainActor
+    func testALandingSaysWhetherThePaneIsAtTheSummary() async {
+        await withReadingKeysPutBack { _ in
+            let turns = { for _ in 0..<10 { await Task.yield() } }
+            for (restore, passed, offset, row) in [
+                (.verse(1), 0, 497, 1), (.summary, 1, 0, 0),
+            ] as [(ReaderPaneModel.PaneRestore, Int, CGFloat, Int)] {
+                let pane = paneWithASummary()
+                pane.pendingRestore = restore
+                pane.applyPendingWork()
+                await turns()
+                report(pane, at: 497 - offset, row: passed)
+                report(pane, at: offset, row: nil)
+                await turns()
+                // The row passed can have the last word, with the reader at rest.
+                pane.topmostVerseChanged(passed, from: pane.scrollSurface)
+                await turns()
+                // Over, so what is left is what the pane made of the reports.
+                pane.systemScrollBegan()
+                await sizeChange(pane, widthChanged: true)
+                XCTAssertEqual(targetRow(of: pane), row,
+                               "The row passed on the way to \(restore) was kept.")
+            }
+        }
+    }
+
     // MARK: Page-turn slide
 
     /// The scroll view a page turn leaves stays on screen until its slide ends,
