@@ -4953,7 +4953,8 @@ final class AppStateStoresTests: XCTestCase {
         // An iPhone 18 Pro and Pro Max, a small iPhone, and an iPad Pro 13-inch.
         for (screen, scale) in [(874, 3), (956, 3), (667, 2), (1376, 2)] as [(CGFloat, CGFloat)] {
             let tallest = TextDrawingBand.tallest / scale
-            for height in [tallest + 1, tallest * 1.5, 180_000] {
+            let limit = TextDrawingBand.tallestWhole / scale
+            for height in [limit + 1, limit * 1.5, 180_000] {
                 XCTAssertFalse(TextDrawingBand.fits(height, displayScale: scale))
                 var bands: Set<Range<CGFloat>> = []
                 // From the text's top at the foot of the screen to its foot at the top.
@@ -4973,7 +4974,7 @@ final class AppStateStoresTests: XCTestCase {
                 XCTAssertLessThanOrEqual(CGFloat(bands.count),
                                          height * scale / TextDrawingBand.step + 2)
             }
-            XCTAssertTrue(TextDrawingBand.fits(tallest, displayScale: scale))
+            XCTAssertTrue(TextDrawingBand.fits(limit, displayScale: scale))
             XCTAssertEqual(
                 TextDrawingBand.band(ofTextHeight: 180_000, visible: nil, displayScale: scale),
                 0..<tallest, "A text whose place is not known is drawn from its top."
@@ -5016,7 +5017,7 @@ final class AppStateStoresTests: XCTestCase {
             }
         }
         let lineHeight = font.lineHeight
-        let limit = Int(TextDrawingBand.tallest / scale / lineHeight)
+        let limit = Int(TextDrawingBand.tallestWhole / scale / lineHeight)
         for lines in [limit - 1, limit, limit + 1, limit + 2] {
             let store = VerseLayoutStore()
             let row = try ink(VerseTrackingTextRenderer(layoutStore: store), lines: lines)
@@ -5028,7 +5029,7 @@ final class AppStateStoresTests: XCTestCase {
         }
 
         // The lines the band touches, and no others.
-        let lines = limit + 20
+        let lines = limit + 5
         let band = try ink(TextBandRenderer(band: (lineHeight * 10.5)..<(lineHeight * 20.5)),
                            lines: lines)
         XCTAssertEqual(band.indices.filter { band[$0] > 0 }, Array(10...20))
@@ -5085,6 +5086,70 @@ final class AppStateStoresTests: XCTestCase {
                                     width: window.bounds.width, height: window.bounds.height * 0.3)
                 XCTAssertGreaterThan(try inkShare(of: picture, in: middle), 0.02,
                                      "Nothing is drawn at step \(step).")
+            }
+        }
+    }
+
+    /// A row's text looks the same whichever draws it, the row or the copy over it
+    /// (`drawsTallText(_:lineSpacing:)`), to the pixel. The row is what a finger, a
+    /// selection and a link go by, so a copy a line out would show one word and open
+    /// another, with nothing else to say so.
+    ///
+    /// Short texts, drawn by the row and then, with the limit lowered to nothing, by
+    /// the copy: flowing verses with Strong's numbers, a Psalm's title, and a commentary.
+    @MainActor
+    func testATallTextsCopyIsDrawnExactlyWhereItsRowWouldBe() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        func pictures(of ref: String, _ mode: ReadingMode, limit: CGFloat) throws -> [CGImage] {
+            let module = mode == .bible ? "KJV" : "MHCC"
+            let pane = ReaderPaneModel(mode: mode)
+            pane.versePerLine = false
+            pane.textStyle = ChapterTextRenderer.Style(
+                fontName: "Georgia", fontSize: 20, lineSpacingMultiple: 1.4
+            )
+            var options = PSChapterExpander.Options()
+            options.strongs = mode == .bible
+            pane.document = try XCTUnwrap(PSContentReader.shared.chapterDocument(
+                module: module, ref: ref, kind: mode == .bible ? .bible : .commentary,
+                options: options, applyBookmarkHighlights: false
+            ))
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(
+                rootView: ChapterTextView(pane: pane).environment(\.tallestWholeText, limit)
+            )
+            window.isHidden = false
+            defer { window.isHidden = true }
+            func scrollView(in view: UIView) -> UIScrollView? {
+                (view as? UIScrollView)
+                    ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+            }
+            func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
+            settle()
+            let scroll = try XCTUnwrap(scrollView(in: window))
+            let top = scroll.contentOffset.y
+            return try [0, 300].map { offset in
+                scroll.contentOffset.y = top + offset
+                settle()
+                return try XCTUnwrap(UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+                }.cgImage)
+            }
+        }
+        try withPreservedPanePositionKeys { _, _ in
+            for (ref, mode) in [
+                ("Genesis 1", .bible), ("Psalms 3", .bible), ("Psalms 1", .commentary),
+            ] as [(String, ReadingMode)] {
+                let byRow = try pictures(of: ref, mode, limit: TextDrawingBand.tallestWhole)
+                let byCopy = try pictures(of: ref, mode, limit: 0)
+                for (row, copy) in zip(byRow, byCopy) {
+                    let row = greyPixels(of: row), copy = greyPixels(of: copy)
+                    XCTAssertGreaterThan(row.count { $0 != row[0] }, row.count / 50,
+                                         "\(ref) is not drawn.")
+                    let different = zip(row, copy).count { abs(Int($0) - Int($1)) > 24 }
+                    XCTAssertLessThan(different, row.count / 10_000, "\(ref)")
+                }
             }
         }
     }

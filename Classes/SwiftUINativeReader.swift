@@ -1383,14 +1383,22 @@ final class TextGlyphStore: @unchecked Sendable {
 /// one of 361,322 px in one colour, against 22 MB for twice that here), and past
 /// 2^28 px of area, which the largest text sizes reach, it shows nothing either.
 enum TextDrawingBand {
-    /// In pixels. The quarter left over is for the lines that cross the edges and
-    /// for glyphs drawn outside their lines.
+    /// The tallest text its own row draws, in pixels. A taller one is laid out twice,
+    /// which took 60 to 125 ms more as Jeremiah 51 opened on an iPad (iOS 27.3), so
+    /// this is as near the limit as is safe: what is left is for glyphs drawn
+    /// outside their lines.
+    static let tallestWhole: CGFloat = 8192 * 15 / 16
+    /// The band's own height, in pixels. The quarter left over is for the lines that
+    /// cross its edges as well.
     static let tallest: CGFloat = 8192 * 3 / 4
     /// How far the screen moves before the band follows, in pixels.
     static let step: CGFloat = 768
 
-    static func fits(_ height: CGFloat, displayScale: CGFloat) -> Bool {
-        height * displayScale <= tallest
+    /// Whether the row draws a text of `height` itself. `limit` is
+    /// `EnvironmentValues.tallestWholeText`.
+    static func fits(_ height: CGFloat, displayScale: CGFloat,
+                     limit: CGFloat = tallestWhole) -> Bool {
+        height * displayScale <= limit
     }
 
     /// The band to draw of a text of `height`, of which `visible` is on the screen,
@@ -1407,6 +1415,12 @@ enum TextDrawingBand {
     }
 }
 
+extension EnvironmentValues {
+    /// `TextDrawingBand.tallestWhole`, but for a test that has a short text drawn both
+    /// ways, to see that the two are the same.
+    @Entry var tallestWholeText: CGFloat = TextDrawingBand.tallestWhole
+}
+
 /// Draws one band of a text too tall to be drawn whole, and nothing of one that is
 /// not: `VerseTrackingTextRenderer` draws that.
 struct TextBandRenderer: TextRenderer {
@@ -1414,7 +1428,8 @@ struct TextBandRenderer: TextRenderer {
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         guard !TextDrawingBand.fits(layout.height,
-                                    displayScale: context.environment.displayScale)
+                                    displayScale: context.environment.displayScale,
+                                    limit: context.environment.tallestWholeText)
         else { return }
         let top = layout.first?.typographicBounds.rect.minY ?? 0
         for line in layout {
@@ -1481,7 +1496,8 @@ struct VerseTrackingTextRenderer: TextRenderer {
         let textOriginX = glyphStore == nil ? 0 : layout.lazy.map(\.origin.x).min() ?? 0
         let textOriginY = layout.first?.typographicBounds.rect.minY ?? 0
         let drawsLines = TextDrawingBand.fits(
-            layout.height, displayScale: context.environment.displayScale
+            layout.height, displayScale: context.environment.displayScale,
+            limit: context.environment.tallestWholeText
         )
 
         for line in layout {
@@ -1511,6 +1527,11 @@ private extension View {
     /// Draws `text`, laid out as this view lays it out, over a view whose renderer
     /// leaves it undrawn for being too tall (`TextDrawingBand`).
     ///
+    /// The two have to break their lines alike, or a tap would land on one word and
+    /// open another. They do at every width that is a whole number of pixels, as every
+    /// width of the reader's was that was measured. At 591.5 pt on a 3x screen, which
+    /// a `GeometryReader` rounds, some broke differently.
+    ///
     /// **Over the row's `Text` and not in it, because a renderer is part of its
     /// text's layout.** A band moves as the reader scrolls, and a new layout in the
     /// scroll view's content sends the reader back to the position SwiftUI last had,
@@ -1537,14 +1558,17 @@ private struct TallText: View {
     let height: CGFloat
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.tallestWholeText) private var limit
     @State private var band: Range<CGFloat>?
 
     var body: some View {
-        if !TextDrawingBand.fits(height, displayScale: displayScale) {
+        if !TextDrawingBand.fits(height, displayScale: displayScale, limit: limit) {
             text
                 .textRenderer(TextBandRenderer(band: band ?? TextDrawingBand.band(
                     ofTextHeight: height, visible: nil, displayScale: displayScale
                 )))
+                // Never cut short: the height offered is the row's, rounded.
+                .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: Range<CGFloat>.self) { [displayScale] proxy in
                     TextDrawingBand.band(
                         ofTextHeight: proxy.size.height,
