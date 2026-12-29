@@ -282,39 +282,47 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
     /// and moved on again. The lazy rows are re-measured when the app goes to
     /// the background, and on the first accessibility read of the reader — which
     /// any query here is. So nothing is asked of the app between a launch and
-    /// leaving it, and the look that follows is the first. MEASURED (iOS 27.2,
-    /// iPhone 18 Pro) without the fix: verse 16's number at x 0 after the first
-    /// relaunch and verse 17's after the second, where the gutter puts a verse
-    /// number at x 16.
+    /// leaving it, and the look that follows is the first. MEASURED (iOS 27.3,
+    /// iPhone 18 Pro) without the fix: the paragraph at x 0 after the first
+    /// relaunch, where the gutter puts it at x 16.
+    ///
+    /// Flowing, because with a row per verse a launch goes to the saved verse and
+    /// hands SwiftUI no offset (`testARelaunchOpensOnTheVerseBeingRead`).
     ///
     /// Judged by the gutter. The raw offset moves the text sideways and down
-    /// together, so a verse number standing at the gutter is a reader that was
-    /// not moved by it. WHICH verse the restore lands on is not asserted, beyond
-    /// its being one deep in the chapter: under XCUITest about one launch in
-    /// seven issues the restore before the scroll view's first layout and lands
-    /// some two verses further on (MEASURED: 2 of 14 launches, one with the fix
-    /// and one without). That is another defect, and it would fail this test
-    /// for the wrong reason.
+    /// together, so a paragraph standing at the gutter is a reader that was not
+    /// moved by it. WHICH verse the restore lands on is not asserted, beyond its
+    /// being one deep in the chapter: under XCUITest about one launch in seven
+    /// issues the restore before the scroll view's first layout and lands some
+    /// two verses further on (MEASURED: 2 of 14 launches, one with the fix and
+    /// one without). That is another defect, and it would fail this test for the
+    /// wrong reason.
     @MainActor
     func testARestoredPositionKeepsItsGutterWhenTheAppIsLeft() throws {
         relaunchWithMarkersOff(
-            app.launchArguments, versePerLine: true, headings: false
+            app.launchArguments, versePerLine: false, headings: false
         )
-        selectGenesisChapter(1, verse: 14)
-        XCTAssertTrue(app.links["pslink://versemenu/14"].waitForExistence(timeout: 5))
+        // Its paragraph is verses 9 to 13. The next one is too near the end of
+        // the chapter for an iPad's page to bring it to the top.
+        selectGenesisChapter(1, verse: 9)
+        XCTAssertTrue(app.links["pslink://versemenu/9"].waitForExistence(timeout: 5))
+        let paragraph = app.staticTexts.containing(
+            .link, identifier: "pslink://versemenu/9"
+        ).firstMatch
         let picked = try XCTUnwrap(
             try verseAtTheTopOfTheReader(),
-            "The reader shows no verse number after picking Genesis 1:14."
+            "The reader shows no verse number after picking Genesis 1:9."
         )
         XCTAssertEqual(
-            picked.verse, 14,
-            "Picking Genesis 1:14 did not put it at the top of the reader, so "
+            picked.verse, 9,
+            "Picking Genesis 1:9 did not put it at the top of the reader, so "
                 + "there is no position deep in the chapter to restore."
         )
+        let gutter = paragraph.frame.minX
         XCTAssertGreaterThan(
-            picked.origin.x, 8,
-            "Verse numbers stand at the screen edge before anything is "
-                + "restored, so there is no gutter to lose."
+            gutter, 8,
+            "The text stands at the screen edge before anything is restored, so "
+                + "there is no gutter to lose."
         )
 
         // Twice: the moved position was saved, and the second launch began there.
@@ -345,13 +353,105 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
                     + "position was restored and nothing here was tested."
             )
             XCTAssertEqual(
-                restored.origin.x, picked.origin.x, accuracy: 1,
-                "After relaunch \(launch) and a trip to the Home Screen, verse "
-                    + "\(restored.verse)'s number is at x \(restored.origin.x) "
-                    + "where the gutter put verse 14's at \(picked.origin.x): "
-                    + "the restored offset was applied again as a raw content "
-                    + "offset."
+                paragraph.frame.minX, gutter, accuracy: 1,
+                "After relaunch \(launch) and a trip to the Home Screen, the "
+                    + "paragraph being read is at x \(paragraph.frame.minX) where "
+                    + "the gutter put it at \(gutter): the restored offset was "
+                    + "applied again as a raw content offset."
             )
+        }
+    }
+
+    /// A launch opens on the verse that was being read, deep in a long chapter,
+    /// and it is still there when the app is left and come back to.
+    ///
+    /// Issue #49. The launch went to a saved offset, and the lazy stack counted
+    /// the rows above it at estimated heights. MEASURED here (2026-12-29, iOS
+    /// 27.3, iPhone 18 Pro) before the fix: Numbers 7:60 opened on 54.
+    ///
+    /// The verse comes by a link, so this runs on an iPad too, and it is one a
+    /// tall page can still bring to the top: the chapter goes on for more than a
+    /// page after it. On an iPad Pro 11-inch (M5) it passed before the fix as
+    /// well.
+    @MainActor
+    func testARelaunchOpensOnTheVerseBeingRead() throws {
+        relaunchWithMarkersOff(
+            app.launchArguments, versePerLine: true, headings: false
+        )
+        // Launches the app again with the link.
+        app.open(URL(string: "sword://Bible/Numbers%207:60")!)
+        XCTAssertTrue(app.links["pslink://versemenu/60"].waitForExistence(timeout: 20))
+        let reading = try XCTUnwrap(verseAtTheTopOfTheReader())
+        XCTAssertEqual(reading.verse, 60, "The link did not open on its verse.")
+
+        // Twice: what the first launch saves is where the second one starts.
+        for launch in 1...2 {
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(app.buttons["reading.reference-picker"].waitForExistence(timeout: 20))
+            for place in ["Launched", "Come back to"] {
+                let restored = try XCTUnwrap(verseAtTheTopOfTheReader())
+                XCTAssertEqual(restored.verse, 60, "\(place), launch \(launch)")
+                XCTAssertEqual(restored.origin.y, reading.origin.y, accuracy: 2)
+                XCTAssertEqual(restored.origin.x, reading.origin.x, accuracy: 1,
+                               "\(place), launch \(launch): off the page's gutter.")
+                guard place == "Launched" else { continue }
+                XCUIDevice.shared.press(.home)
+                XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10)
+                                  || app.state == .runningBackgroundSuspended)
+                app.activate()
+                XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+            }
+        }
+    }
+
+    /// The commentary comes back, after a relaunch, to the record that was being
+    /// read.
+    ///
+    /// Issue #49, its other half: a commentary's place is an offset still, since
+    /// a record can be many screens long, and that offset was in another record.
+    /// MEASURED here (2026-12-29, iOS 27.3, iPhone 18 Pro) before the fix: MHCC
+    /// left at its record for Romans 8:26 came back on the one for 18, in both
+    /// launches. On an iPad Pro 11-inch (M5) it passed before the fix as well.
+    ///
+    /// A launch starts in the Bible, so the commentary is restored when it is
+    /// switched to.
+    @MainActor
+    func testTheCommentaryComesBackToTheRecordBeingRead() throws {
+        relaunchWithMarkersOff(
+            app.launchArguments, versePerLine: true, headings: false
+        )
+        app.open(URL(string: "sword://Bible/Romans%208:26?type=commentary")!)
+        // MHCC's record for Romans 8:26-27.
+        let record = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@",
+                        "Though the infirmities of Christians")
+        ).firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 20))
+        let gutter = record.frame.minX
+
+        for launch in 1...2 {
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(app.buttons["reading.reference-picker"].waitForExistence(timeout: 20))
+            selectReadingMode("Commentary")
+            let isBeingRead = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in
+                    let top = self.app.navigationBars.firstMatch.frame.maxY
+                    return record.exists && record.frame.minY <= top + 10
+                        && record.frame.maxY > top
+                },
+                object: nil
+            )
+            let outcome = XCTWaiter().wait(for: [isBeingRead], timeout: 5)
+            XCTAssertEqual(
+                outcome, .completed,
+                "Launch \(launch): the record for verse 26 "
+                    + (record.exists ? "is at \(record.frame)" : "is not in the hierarchy")
+            )
+            guard record.exists else { return }
+            XCTAssertEqual(record.frame.minX, gutter, accuracy: 1,
+                           "Launch \(launch): off the page's gutter.")
         }
     }
 

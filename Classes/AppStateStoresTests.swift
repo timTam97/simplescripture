@@ -5455,7 +5455,9 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(standard.string(forKey: scrollKey), "300")
 
         // A verse scroll after an offset one replaces it, and a report that
-        // matches the old offset leaves the row alone.
+        // matches the old offset leaves the row alone. No verse is saved: with
+        // one, a Bible with a row per verse is restored by verse.
+        standard.removeObject(forKey: verseKey)
         let rows = ReaderPaneModel(mode: .bible)
         rows.versePerLine = true
         rows.document = ChapterDocument(verses: (1...31).map { ChapterVerse(number: $0) })
@@ -5555,7 +5557,9 @@ final class AppStateStoresTests: XCTestCase {
         //
         // The offset is written here, and not left as the pane saved it before
         // the hop, because the load below reads it from the key, and the host's
-        // reader may have saved its own place there since.
+        // reader may have saved its own place there since. Flowing, because with
+        // a row per verse the restore goes to the saved verse and not the offset.
+        standard.set(false, forKey: vplKey)
         standard.set("Genesis 2", forKey: Defaults.lastRef)
         standard.set("2700", forKey: "bibleScrollPosition")
         workspace.displayChapter("Genesis 2", polling: .bible, restore: .scroll)
@@ -6022,9 +6026,23 @@ final class AppStateStoresTests: XCTestCase {
 
         // An offset restore names no verse. The row at the top BEFORE it lands
         // reports itself, and that is no measurement: it is where the view was.
-        standard.set("600", forKey: scrollKey)
-        standard.set("9", forKey: verseKey)
-        let restored = ReaderPaneModel(mode: .bible)
+        //
+        // The commentary, for this and the next: a Bible with a row per verse is
+        // restored by verse.
+        let commentaryKeys = ["commentaryScrollPosition", Defaults.commentaryVersePosition]
+        let previousCommentary = commentaryKeys.map { standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(commentaryKeys, previousCommentary) {
+                if let value {
+                    standard.set(value, forKey: key)
+                } else {
+                    standard.removeObject(forKey: key)
+                }
+            }
+        }
+        standard.set("600", forKey: "commentaryScrollPosition")
+        standard.set("9", forKey: Defaults.commentaryVersePosition)
+        let restored = ReaderPaneModel(mode: .commentary)
         restored.versePerLine = true
         restored.document = chapter
         restored.pendingRestore = .offset(600)
@@ -6036,7 +6054,10 @@ final class AppStateStoresTests: XCTestCase {
                      "A reader restored mid-chapter was dragged to verse 1, the "
                          + "verse a pane that has shown nothing believes it is on.")
 
-        // Once the view has said which row is at the top, that is the verse.
+        // Once the view has said which row is at the top, that is the verse. (A
+        // finger first: a restore that comes to rest in another row than the one
+        // saved goes back to it.)
+        restored.userBeganScrolling()
         restored.topmostVerseChanged(10, from: restored.scrollSurface)
         await sizeChange(restored, widthChanged: true)
         XCTAssertEqual(targetRow(of: restored), 10)
@@ -6045,9 +6066,9 @@ final class AppStateStoresTests: XCTestCase {
         // published. It is told from the row that was at the top by changing
         // what the pane believes. The restore still wins until it has landed —
         // launch's own size changes arrive in that window.
-        standard.set("600", forKey: scrollKey)
-        standard.set("9", forKey: verseKey)
-        let early = ReaderPaneModel(mode: .bible)
+        standard.set("600", forKey: "commentaryScrollPosition")
+        standard.set("9", forKey: Defaults.commentaryVersePosition)
+        let early = ReaderPaneModel(mode: .commentary)
         early.versePerLine = true
         early.document = chapter
         early.pendingRestore = .offset(600)
@@ -6209,8 +6230,9 @@ final class AppStateStoresTests: XCTestCase {
                        "A bookmark edited in the Library cost the commentary on "
                            + "screen its verse.")
 
-        // An offset somewhere else moves the scroll view, and names no verse.
-        let moved = ReaderPaneModel(mode: .bible)
+        // An offset somewhere else moves the scroll view, and names no verse. In
+        // the commentary: a Bible with a row per verse goes to the saved verse.
+        let moved = ReaderPaneModel(mode: .commentary)
         moved.versePerLine = true
         moved.document = ChapterDocument(verses: (1...31).map { ChapterVerse(number: $0) })
         moved.scrollOffsetChanged(sample(2700), from: moved.scrollSurface)
@@ -6357,9 +6379,12 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(reader.scrollPosition.y, 1310)
 
         // So does a newer restore: an offset restore in flight wins, as ever.
+        // Flowing, which is restored by offset; with a row per verse the Bible
+        // goes to the saved verse.
         standard.set("600", forKey: scrollKey)
         standard.set("9", forKey: verseKey)
         let restored = makePane()
+        restored.versePerLine = false
         restored.scrollToVerse(20)
         restored.pendingRestore = .offset(600)
         restored.applyPendingWork()
@@ -6730,11 +6755,12 @@ final class AppStateStoresTests: XCTestCase {
         }
 
         // Measured at 2700, verse 20. A verse scroll, and then in the same turn
-        // a redraw at the offset the scroll view is at.
+        // a redraw at the offset the scroll view is at. Flowing, where the offset
+        // is what is restored: it asks nothing, and so would let the row through.
         standard.set("2700", forKey: scrollKey)
         standard.set("20", forKey: verseKey)
         let pane = ReaderPaneModel(mode: .bible)
-        pane.versePerLine = true
+        pane.versePerLine = false
         pane.document = chapter
         pane.scrollOffsetChanged(sample(2700), from: pane.scrollSurface)
         pane.topmostVerseChanged(20, from: pane.scrollSurface)
@@ -6929,8 +6955,8 @@ final class AppStateStoresTests: XCTestCase {
         for _ in 0..<10 { await Task.yield() }
         XCTAssertNil(targetRow(of: reading), "A bookmark moved the page to the verse's top.")
 
-        // With no verse saved the offset is all there is, and without the words
-        // it is what a relaunch restores.
+        // With no verse saved the offset is all there is, and in flowing text it
+        // is what a relaunch restores.
         for showsWords in [true, false] {
             standard.set("43000", forKey: scrollKey)
             if showsWords {
@@ -7795,6 +7821,8 @@ final class AppStateStoresTests: XCTestCase {
         }
         for owedChapter in [nil, "John 3"] as [String?] {
             withPreservedReadingKeys { standard in
+                // Verse 1 is restored by its offset in either layout.
+                standard.set("1", forKey: Defaults.bibleVersePosition)
                 let pane = ReaderPaneModel(mode: .bible)
                 pane.setVerseToShow(5)
                 pane.refToShow = owedChapter
@@ -8707,7 +8735,9 @@ final class AppStateStoresTests: XCTestCase {
             standard.set("1099", forKey: scrollKey)
             standard.set("14", forKey: Defaults.bibleVersePosition)
             let pane = ReaderPaneModel(mode: .bible)
-            pane.versePerLine = true
+            // Flowing: with a row per verse the launch goes to a verse, and there
+            // is no offset restore to end.
+            pane.versePerLine = false
             pane.document = ChapterDocument(
                 verses: (1...31).map { ChapterVerse(number: $0) }
             )
@@ -8759,8 +8789,10 @@ final class AppStateStoresTests: XCTestCase {
             return pane
         }
 
-        // A launch's offset restore, its hop still queued, then the tap.
+        // A launch's offset restore, its hop still queued, then the tap. Flowing:
+        // with a row per verse a launch goes to a verse, as the link below does.
         let launched = makePane()
+        launched.versePerLine = false
         launched.pendingRestore = .offset(1099)
         launched.applyPendingWork()
         launched.scrollToChapterTop()
@@ -9138,6 +9170,313 @@ final class AppStateStoresTests: XCTestCase {
                 await sizeChange(pane, widthChanged: true)
                 XCTAssertEqual(targetRow(of: pane), row,
                                "The row passed on the way to \(restore) was kept.")
+            }
+        }
+    }
+
+    // MARK: A relaunch
+
+    /// A relaunch of a Bible with a row per verse opens on the verse saved, and
+    /// not at the offset saved with it.
+    ///
+    /// Issue #49. The offset counts the rows above at heights the lazy stack has
+    /// only estimated. MEASURED (iOS 27.3, iPhone, 20 pt, 3 launches each):
+    /// Matthew 26:57 opened on 66, Numbers 7:84 on 72, Psalms 119:105 on 103 or
+    /// 122.
+    ///
+    /// Fails with `restoresByVerse` true of Interlinear only (the first), and
+    /// with any one of its conditions taken out (the rest).
+    @MainActor
+    func testARelaunchWithARowPerVerseGoesToTheSavedVerse() async {
+        await withReadingKeysPutBack { standard in
+            let sample = { (y: CGFloat) in
+                ReaderScrollSample(offset: y, contentHeight: 9000, containerHeight: 675)
+            }
+            let hop = { for _ in 0..<10 { await Task.yield() } }
+            @MainActor func pane(versePerLine: Bool) -> ReaderPaneModel {
+                let pane = ReaderPaneModel(mode: .bible)
+                pane.versePerLine = versePerLine
+                pane.document = ChapterDocument(
+                    verses: (1...89).map { ChapterVerse(number: $0) }
+                )
+                return pane
+            }
+            /// Restores what a launch does. The keys are written on the turn they
+            /// are read (see `sizeChange`).
+            @MainActor func launch(
+                _ pane: ReaderPaneModel, verse: String?, offset: CGFloat
+            ) {
+                standard.set("\(Int(offset))", forKey: "bibleScrollPosition")
+                if let verse {
+                    standard.set(verse, forKey: Defaults.bibleVersePosition)
+                } else {
+                    standard.removeObject(forKey: Defaults.bibleVersePosition)
+                }
+                pane.pendingRestore = .offset(offset)
+                pane.applyPendingWork()
+            }
+
+            // The reader is laid out at the top before the scroll runs, and its
+            // bars settle after that.
+            let launched = pane(versePerLine: true)
+            launch(launched, verse: "84", offset: 7000)
+            launched.scrollOffsetChanged(sample(0), from: launched.scrollSurface)
+            launched.topmostVerseChanged(1, from: launched.scrollSurface)
+            await sizeChange(launched, widthChanged: false)
+            XCTAssertEqual(targetRow(of: launched), 84,
+                           "A relaunch went to the offset saved, which is another "
+                               + "verse by the next launch.")
+            XCTAssertNil(launched.scrollPosition.y)
+
+            // What still goes to the offset.
+            for (what, versePerLine, verse, offset) in [
+                ("part-way into verse 1, whose row is the top of the chapter", true, "1", 60),
+                ("no verse saved", true, nil, 7000),
+                ("a verse the chapter has not got", true, "99", 7000),
+                ("flowing text, whose row is a paragraph", false, "84", 7000),
+            ] as [(String, Bool, String?, CGFloat)] {
+                let kept = pane(versePerLine: versePerLine)
+                launch(kept, verse: verse, offset: offset)
+                await hop()
+                XCTAssertNil(targetRow(of: kept), what)
+                XCTAssertEqual(kept.scrollPosition.y, offset, what)
+                // It lands, in a row the pane then hears of.
+                kept.scrollOffsetChanged(sample(offset), from: kept.scrollSurface)
+                kept.topmostVerseChanged(verse == "1" ? 1 : 80, from: kept.scrollSurface)
+                await hop()
+                XCTAssertNil(targetRow(of: kept), what)
+            }
+
+            // A bookmark draws the chapter again where it is, part-way into a
+            // verse. That is no relaunch.
+            let reading = pane(versePerLine: true)
+            reading.scrollOffsetChanged(sample(7060), from: reading.scrollSurface)
+            reading.topmostVerseChanged(84, from: reading.scrollSurface)
+            launch(reading, verse: "84", offset: 7060)
+            await hop()
+            XCTAssertNil(targetRow(of: reading),
+                         "A bookmark moved the page to the top of the verse.")
+        }
+    }
+
+    /// The commentary comes back to its saved offset if that is in the record it
+    /// was saved with, and to the top of that record if it is not.
+    ///
+    /// Issue #49. A record can be over 6,000 pt long, so where in it the reader
+    /// was is worth keeping, and only the offset says. MEASURED (iOS 27.3,
+    /// iPhone, 20 pt): MHCC left at Matthew 26:57 opened on the record for 69,
+    /// and at Luke 1:57 on the one for 26.
+    ///
+    /// The reports come in the orders seen in traces of those launches.
+    ///
+    /// Fails with `checkRestoredRow` doing nothing. The third case needs the
+    /// check to outlast a first right answer; the fourth, not to wait for the
+    /// landing.
+    @MainActor
+    func testTheCommentaryComesBackToTheRecordItWasLeftIn() async {
+        await withReadingKeysPutBack { standard in
+            let hop = { for _ in 0..<10 { await Task.yield() } }
+            @MainActor func restored() async -> ReaderPaneModel {
+                let pane = paneWithASummary()
+                // Written on the turn it is read (see `sizeChange`).
+                standard.set("3", forKey: Defaults.commentaryVersePosition)
+                pane.pendingRestore = .offset(2000)
+                pane.applyPendingWork()
+                report(pane, at: 0, row: 0)
+                await hop()
+                XCTAssertEqual(pane.scrollPosition.y, 2000)
+                return pane
+            }
+
+            let right = await restored()
+            report(right, at: 2000, row: 3)
+            await hop()
+            XCTAssertNil(targetRow(of: right),
+                         "The place within the right record was given up.")
+            XCTAssertNil(right.scrollPosition.y)
+
+            let wrong = await restored()
+            report(wrong, at: 2000, row: 14)
+            await hop()
+            XCTAssertEqual(targetRow(of: wrong), 3,
+                           "The commentary opened on another record.")
+
+            // The right record first, and another once the rows are measured.
+            let slipped = await restored()
+            report(slipped, at: 2000, row: 3)
+            report(slipped, at: 2400, row: 14)
+            await hop()
+            XCTAssertEqual(targetRow(of: slipped), 3)
+
+            // The landing never reported, only a step on the way and the row.
+            let unreported = await restored()
+            report(unreported, at: 1400, row: 14)
+            await hop()
+            XCTAssertEqual(targetRow(of: unreported), 3)
+
+            // The record for verse 1, which a new pane believes it is at anyway.
+            let first = await restored()
+            report(first, at: 2000, row: 1)
+            await hop()
+            XCTAssertEqual(targetRow(of: first), 3)
+
+            // The summary is verse 1 in the keys, and so is the record under it.
+            let summary = paneWithASummary()
+            standard.set("1", forKey: Defaults.commentaryVersePosition)
+            summary.pendingRestore = .offset(300)
+            summary.applyPendingWork()
+            report(summary, at: 300, row: 0)
+            await hop()
+            XCTAssertNil(targetRow(of: summary))
+        }
+    }
+
+    /// An offset whose landing is not reported is asked for once more, when the
+    /// row it came to rest in is.
+    ///
+    /// SwiftUI can leave out the last report of a frame. The offset then stays
+    /// in the scroll position, and SwiftUI applies it again as a raw content
+    /// offset. MEASURED (iOS 27.3, MHCC Luke 1 left 1,150 pt into its record for
+    /// verse 26): the text rested 116 pt further on and against the left edge of
+    /// the screen, 3 launches in 4.
+    ///
+    /// Fails with the offset not asked for again, and with it asked for every
+    /// time.
+    @MainActor
+    func testARestoredOffsetIsAskedForAgainIfItsLandingIsNotReported() async {
+        await withReadingKeysPutBack { standard in
+            let hop = { for _ in 0..<10 { await Task.yield() } }
+            // Verse 1 is what a new pane believes, so its row's report changes
+            // nothing the pane knows.
+            for verse in [3, 1] {
+                let pane = paneWithASummary()
+                standard.set("\(verse)", forKey: Defaults.commentaryVersePosition)
+                pane.pendingRestore = .offset(2000)
+                pane.applyPendingWork()
+                report(pane, at: 0, row: 0)
+                await hop()
+                // Emptied, so that what is in it afterwards is what the pane asked
+                // for.
+                pane.scrollPosition = ScrollPosition(idType: Int.self)
+                report(pane, at: 2116, row: verse)
+                await hop()
+                XCTAssertEqual(pane.scrollPosition.y, 2000,
+                               "Verse \(verse): the scroll view was left where a second, "
+                                   + "raw use of the offset had put it.")
+
+                pane.scrollPosition = ScrollPosition(idType: Int.self)
+                report(pane, at: 2116, row: verse)
+                await hop()
+                XCTAssertNil(pane.scrollPosition.y, "Asked for a third time.")
+
+                // Its landing ends it as any other does.
+                report(pane, at: 2000, row: nil)
+                standard.set("0", forKey: "commentaryScrollPosition")
+                report(pane, at: 2300, row: nil)
+                XCTAssertEqual(standard.string(forKey: "commentaryScrollPosition"), "2300")
+            }
+
+            // Nor may the scroll there: the row is then all there is to go by.
+            let pane = paneWithASummary()
+            standard.set("1", forKey: Defaults.commentaryVersePosition)
+            pane.pendingRestore = .offset(2000)
+            pane.applyPendingWork()
+            report(pane, at: 0, row: 0)
+            await hop()
+            pane.scrollPosition = ScrollPosition(idType: Int.self)
+            pane.topmostVerseChanged(1, from: pane.scrollSurface)
+            await hop()
+            XCTAssertEqual(pane.scrollPosition.y, 2000)
+        }
+    }
+
+    /// The check on where a restore came to rest ends when anything else moves
+    /// the reader, and a second after the landing in any case: a scroll with no
+    /// phase, which VoiceOver may make, is told from the restore's own steps only
+    /// by when it comes.
+    ///
+    /// Fails with any one of them left out.
+    @MainActor
+    func testARestoredRowIsNotGoneBackToOnceTheReaderHasMoved() async throws {
+        try await withReadingKeysPutBack { standard in
+            let hop = { for _ in 0..<10 { await Task.yield() } }
+            let settled = ReaderPaneModel.landingSettleTime * 1.1
+            let moves: [(String, @MainActor (ReaderPaneModel) async throws -> Void)] = [
+                ("a finger", { $0.userBeganScrolling() }),
+                ("the Read tab reselected", { $0.systemScrollBegan() }),
+                // It writes the rows it passes into the position.
+                ("the status bar", { $0.scrollPosition.scrollTo(id: 3, anchor: .top) }),
+                ("a second gone by", { _ in try await Task.sleep(for: settled) }),
+            ]
+            for (what, move) in moves {
+                let pane = paneWithASummary()
+                standard.set("14", forKey: Defaults.commentaryVersePosition)
+                pane.pendingRestore = .offset(2000)
+                pane.applyPendingWork()
+                await hop()
+                report(pane, at: 2000, row: 14)
+                await hop()
+
+                try await move(pane)
+                report(pane, at: 900, row: 3)
+                await hop()
+                XCTAssertNotEqual(targetRow(of: pane), 14,
+                                  "\(what): the reader was taken back.")
+                XCTAssertEqual(pane.currentShownVerse, 3, what)
+            }
+
+            // In the turn of the report itself, with the check still to run: the
+            // other pane turns the page, or the Read tab is tapped.
+            for (what, move, row) in [
+                ("another chapter owed",
+                 { $0.deferRender(of: "Genesis 2", restore: .chapterStart) }, nil),
+                ("the top of the chapter", { $0.scrollToChapterTop() }, 0),
+            ] as [(String, @MainActor (ReaderPaneModel) -> Void, Int?)] {
+                let pane = paneWithASummary()
+                standard.set("14", forKey: Defaults.commentaryVersePosition)
+                pane.pendingRestore = .offset(2000)
+                pane.applyPendingWork()
+                await hop()
+                report(pane, at: 2000, row: 3)
+                move(pane)
+                await hop()
+                XCTAssertEqual(targetRow(of: pane), row, what)
+            }
+        }
+    }
+
+    /// Flowing text comes back to its saved offset, unless the first verse of the
+    /// saved verse's paragraph is nearer to it than the verse the offset came to
+    /// rest on.
+    ///
+    /// A paragraph can be gone to only at its first verse. MEASURED (iOS 27.3,
+    /// iPhone, 20 pt): Matthew 26:42 opened on 68, and now opens on 36; 57, which
+    /// starts a paragraph, opened on 68, its last.
+    ///
+    /// Fails with the paragraphs compared and not the distances, and with nothing
+    /// gone to.
+    @MainActor
+    func testFlowingTextGoesToTheSavedParagraphOnlyWhereThatIsNearer() async {
+        await withReadingKeysPutBack { standard in
+            // Matthew 26's paragraphs from verse 36 on.
+            let chapter = ChapterDocument(verses: (1...75).map { number in
+                var verse = ChapterVerse(number: number)
+                verse.startsParagraph = [1, 36, 47, 57, 69].contains(number)
+                return verse
+            })
+            for (saved, landed, row) in [
+                (42, 68, 36), (67, 69, nil), (67, 68, nil), (57, 68, 57), (42, 45, nil), (69, 42, 69),
+            ] as [(Int, Int, Int?)] {
+                let pane = ReaderPaneModel(mode: .bible)
+                pane.versePerLine = false
+                pane.document = chapter
+                standard.set("\(saved)", forKey: Defaults.bibleVersePosition)
+                pane.pendingRestore = .offset(2000)
+                pane.applyPendingWork()
+                for _ in 0..<10 { await Task.yield() }
+                report(pane, at: 2000, row: landed)
+                for _ in 0..<10 { await Task.yield() }
+                XCTAssertEqual(targetRow(of: pane), row, "Left at \(saved), landed on \(landed)")
             }
         }
     }
