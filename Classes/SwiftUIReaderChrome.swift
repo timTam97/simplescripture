@@ -14,6 +14,8 @@
 //  - Per-module display toggles go in a `ToolbarOverflowMenu`, declared only
 //    when the active module has some: a module with none gets no ••• button.
 //  - Navigation and workspace controls stay visible while reading.
+//  - The chapter is blurred under the status bar alone (`StatusBarBlur`), and
+//    crisp from there down, beside and behind the bar's glass controls.
 //
 //  The display toggles are PER-MODULE and gated on the BAKED feature set — see
 //  `ReaderDisplayToggle.toggles(forModule:store:hasInterlinear:)`, pure so the
@@ -477,6 +479,87 @@ enum ReaderReferenceFit {
     }
 }
 
+/// Blurs the chapter under the status bar and nothing else, as Safari does.
+///
+/// It is the system's own scroll edge effect, drawn by a blank scroll view laid
+/// over the status bar. The reader's own effect will not do, because UIKit takes an
+/// effect's height from what is over the scroll view and has no API to change it.
+/// MEASURED (iOS 27.3, iPhone 18 Pro, whose navigation bar ends at 116 pt):
+/// - `.soft` on the reader is drawn 40 pt past the lowest bar, to 156.
+/// - `.automatic` on the reader turns into the hard style once a navigation bar is
+///   over it: a flat backing to 116, with a hairline.
+/// - `.automatic` with only the status bar over it is what Safari draws: a light blur
+///   and a fade that both end where the bar does.
+///
+/// An effect is clipped to its scroll view, so this one ends where the strip does,
+/// above the navigation bar.
+///
+/// **It goes over the `NavigationStack`, not inside it.** Inside, the navigation bar
+/// counts as over this scroll view too, and `.automatic` is the hard style again
+/// (MEASURED). It must also stay AFTER the reader in the hierarchy: a tap on the
+/// selected Read tab scrolls the FIRST scroll view in the tab (see `readerPanes`).
+struct StatusBarBlur: UIViewRepresentable {
+    /// Where the blur ends, given the window's top safe-area inset.
+    ///
+    /// Beside a sensor housing the inset runs well past the clock, and Safari stops
+    /// 13 pt short of it: 49 of 62 pt on an iPhone 18 Pro, 34 of 47 on an iPhone 17e
+    /// (MEASURED, iOS 27.3). Those insets are all 44 pt or more. A status bar with no
+    /// housing (an iPad's 32 pt) fits its text and is covered whole. With no status
+    /// bar, as on an iPhone in landscape, there is nothing to keep legible.
+    static func height(topInset: CGFloat) -> CGFloat {
+        topInset >= 44 ? topInset - 13 : topInset
+    }
+
+    final class StripView: UIView {
+        let strip = UIScrollView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+            strip.isScrollEnabled = false
+            // A tap on the status bar is the reader's: this one is under the finger.
+            strip.scrollsToTop = false
+            strip.contentInsetAdjustmentBehavior = .never
+            strip.topEdgeEffect.style = .automatic
+            strip.leftEdgeEffect.isHidden = true
+            strip.bottomEdgeEffect.isHidden = true
+            strip.rightEdgeEffect.isHidden = true
+            addSubview(strip)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) is not used")
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            setNeedsLayout()
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // The WINDOW's inset. This view's own includes an iPad's tab bar.
+            strip.frame = CGRect(
+                x: 0, y: 0, width: bounds.width,
+                height: StatusBarBlur.height(topInset: window?.safeAreaInsets.top ?? 0)
+            )
+            // Content of its own size, though there is none to draw: UIKit hides the
+            // effect of a scroll view whose content is empty (MEASURED, iOS 27.3).
+            strip.contentSize = strip.bounds.size
+        }
+    }
+
+    func makeUIView(context: Context) -> StripView { StripView() }
+    func updateUIView(_ view: StripView, context: Context) {}
+}
+
 /// The Read workspace: the active pane, its chrome, the Bible/commentary
 /// switch, and the study surfaces the reader raises (study popup, verse menu,
 /// bookmark editor).
@@ -679,6 +762,12 @@ struct ReaderScreen: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 }
+        }
+        // Over the stack, not in it — see `StatusBarBlur`.
+        .overlay {
+            StatusBarBlur()
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
         }
         // The inputs `referenceGoesLeading` decides from, other than the control's
         // own width. The tab bar is re-read after anything that can move it: a

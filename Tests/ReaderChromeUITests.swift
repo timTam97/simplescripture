@@ -133,6 +133,88 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         )
     }
 
+    /// The chapter is blurred under the status bar and nowhere else: the text
+    /// between the bar's glass buttons, and the first line under the bar, are drawn
+    /// as crisp as the rest of the page. With the reader's own soft edge effect both
+    /// were blurred and dimmed.
+    ///
+    /// Judged by how dark the darkest ink gets (or how light, on a dark page),
+    /// because blurring a letter spreads its ink into the page. The best of several
+    /// places in the chapter, so that a gap between paragraphs decides nothing.
+    @MainActor
+    func testOnlyTheStatusBarBlursTheChapter() throws {
+        selectGenesisChapter(1)
+        let bar = app.navigationBars.firstMatch.frame
+        let modeSwitch = app.descendants(matching: .any)["reading.mode"].firstMatch.frame
+        let previous = app.descendants(matching: .any)["reading.previous-chapter"]
+            .firstMatch.frame
+        let width = app.windows.firstMatch.frame.width
+        // Clear of the glass, whose edges bend and shade what is behind them.
+        let betweenTheButtons = CGRect(
+            x: modeSwitch.maxX + 12, y: bar.minY + 2,
+            width: previous.minX - modeSwitch.maxX - 24, height: bar.height - 4
+        )
+        XCTAssertGreaterThan(betweenTheButtons.width, 20, "The buttons leave no gap to look in.")
+
+        var overTheClock = 0.0, inTheBar = 0.0, underTheBar = 0.0
+        for _ in 0..<3 {
+            dragTheReaderUp(times: 1)
+            let page = try PagePixels(app.screenshot())
+            // Above the clock, and between the screen's rounded corner, which a
+            // screenshot draws black, and the camera housing.
+            overTheClock = max(overTheClock, page.ink(in: CGRect(
+                x: 80, y: 0, width: width / 2 - 150, height: 18
+            )))
+            inTheBar = max(inTheBar, page.ink(in: betweenTheButtons))
+            underTheBar = max(underTheBar, page.ink(in: CGRect(
+                x: 16, y: bar.maxY, width: width - 32, height: 14
+            )))
+        }
+
+        XCTAssertGreaterThan(inTheBar, 0.9, "The text beside the bar's buttons is blurred.")
+        XCTAssertGreaterThan(underTheBar, 0.9, "The first line under the bar is blurred.")
+        XCTAssertLessThan(overTheClock, 0.7, "The text under the status bar is not blurred.")
+        XCTAssertGreaterThan(overTheClock, 0.02, "No text reached the top of the screen.")
+    }
+
+    /// A screenshot, asked how strong the ink in a part of it is.
+    private struct PagePixels {
+        private let pixels: [UInt8]
+        private let width: Int
+        private let height: Int
+        private let scale: CGFloat
+
+        init(_ screenshot: XCUIScreenshot) throws {
+            let image = try XCTUnwrap(screenshot.image.cgImage)
+            width = image.width
+            height = image.height
+            scale = screenshot.image.scale
+            var grey = [UInt8](repeating: 0, count: width * height)
+            let context = CGContext(
+                data: &grey, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            )
+            try XCTUnwrap(context).draw(
+                image, in: CGRect(x: 0, y: 0, width: width, height: height)
+            )
+            pixels = grey
+        }
+
+        /// From 0, nothing but the page, to 1, black on white or white on black.
+        /// The page's colour is read from the gutter beside the text.
+        func ink(in rect: CGRect) -> Double {
+            let page = Int(pixels[height / 2 * width + Int(4 * scale)])
+            var strongest = 0
+            for y in max(0, Int(rect.minY * scale))..<min(height, Int(rect.maxY * scale)) {
+                for x in max(0, Int(rect.minX * scale))..<min(width, Int(rect.maxX * scale)) {
+                    strongest = max(strongest, abs(Int(pixels[y * width + x]) - page))
+                }
+            }
+            return Double(strongest) / Double(max(page, 255 - page))
+        }
+    }
+
     @MainActor
     func testReaderControlsStayVisibleAfterTapsAndScrolling() throws {
         // A previously enabled preference must have no effect after upgrading.

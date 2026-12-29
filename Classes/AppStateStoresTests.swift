@@ -9999,6 +9999,41 @@ final class AppStateStoresTests: XCTestCase {
 
     // MARK: Reader bar
 
+    /// Where the blur under the status bar ends: Safari's height for each kind of
+    /// status bar (MEASURED, iOS 27.3: 49 pt on an iPhone 18 Pro, 34 on a 17e). On
+    /// every one it stops short of the navigation bar, which starts at the inset.
+    func testTheStatusBarBlurEndsWhereSafarisDoes() {
+        XCTAssertEqual(StatusBarBlur.height(topInset: 62), 49)
+        XCTAssertEqual(StatusBarBlur.height(topInset: 47), 34)
+        XCTAssertEqual(StatusBarBlur.height(topInset: 32), 32, "An iPad's is covered whole.")
+        XCTAssertEqual(StatusBarBlur.height(topInset: 20), 20)
+        XCTAssertEqual(StatusBarBlur.height(topInset: 0), 0,
+                       "With no status bar there is nothing to blur.")
+    }
+
+    /// The strip is a scroll view over the status bar, so it must not take what is
+    /// meant for the reader: a touch, or the tap on the status bar that scrolls the
+    /// chapter to its top.
+    func testTheStatusBarBlurTakesNothingFromTheReader() {
+        let view = StatusBarBlur.StripView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        XCTAssertFalse(view.strip.scrollsToTop)
+        XCTAssertNil(view.hitTest(CGPoint(x: 200, y: 20), with: nil))
+        XCTAssertTrue(view.accessibilityElementsHidden)
+
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.strip.frame, CGRect(
+            x: 0, y: 0, width: 402,
+            height: StatusBarBlur.height(topInset: window.safeAreaInsets.top)
+        ))
+        XCTAssertEqual(view.strip.contentSize, view.strip.bounds.size,
+                       "UIKit draws no effect for a scroll view with nothing in it.")
+        XCTAssertFalse(view.strip.topEdgeEffect.isHidden)
+        XCTAssertTrue(view.strip.bottomEdgeEffect.isHidden)
+    }
+
     /// Where ‹ reference › goes on an iPad: the tab bar's row only where the bar
     /// keeps it there. Getting it wrong one way costs a row of the screen; the
     /// other way the bar drops the control AND the Bible/commentary switch, with
