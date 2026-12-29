@@ -28,6 +28,7 @@ struct StudyPopupSheet: View {
     /// tapped (`StudyPopup`). Usually one, and none only with a `word`.
     let entries: [PSInfoPopupContent]
     let findAllOccurrences: (String) -> Void
+    let openInDictionary: (LexiconEntryID) -> Void
 
     /// Which of `entries` is chosen. Choosing another starts its own trail.
     @State private var selected: Int
@@ -35,10 +36,12 @@ struct StudyPopupSheet: View {
     init(word: TappedOriginalWord? = nil,
          entries: [PSInfoPopupContent],
          initial: Int = 0,
-         findAllOccurrences: @escaping (String) -> Void) {
+         findAllOccurrences: @escaping (String) -> Void,
+         openInDictionary: @escaping (LexiconEntryID) -> Void) {
         self.word = word
         self.entries = entries
         self.findAllOccurrences = findAllOccurrences
+        self.openInDictionary = openInDictionary
         _selected = State(initialValue: entries.indices.contains(initial) ? initial : 0)
     }
 
@@ -71,7 +74,7 @@ struct StudyPopupSheet: View {
     @State private var wordPageWidth: CGFloat = 0
     /// 0 until the row has been shown, and kept when the number chosen has none,
     /// for the same reason.
-    @State private var findAllHeight: CGFloat = 0
+    @State private var actionsHeight: CGFloat = 0
     /// The sheet's height when it was first laid out, which is `.medium`'s.
     @State private var mediumHeight: CGFloat?
     @State private var hasFollowedLink = false
@@ -85,7 +88,7 @@ struct StudyPopupSheet: View {
     /// the sheet comes up: it opens at its fitted height with no step on the way
     /// (MEASURED, iOS 27.3, iPad Pro 11-inch, from a screen recording).
     private var detents: Set<PresentationDetent> {
-        let needed = wordPageHeight + findAllHeight
+        let needed = wordPageHeight + actionsHeight
         guard word != nil, !hasFollowedLink, wordPageHeight > 0,
               let mediumHeight, needed < mediumHeight else {
             return [.medium, .large]
@@ -104,23 +107,24 @@ struct StudyPopupSheet: View {
             } else if let current {
                 entryPage(current)
             }
-            if let searchTerm = current?.searchTerm {
+            if let current, current.searchTerm != nil || current.lexiconEntry != nil {
                 VStack(spacing: 0) {
                     Divider()
-                    Button {
-                        findAllOccurrences(searchTerm)
-                    } label: {
-                        Label("StrongsSearchFindAll", systemImage: "magnifyingglass")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 12)
+                    // One under the other where the text is too large for both.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 0) { actions(for: current) }
+                        VStack(alignment: .leading, spacing: 0) { actions(for: current) }
                     }
+                    .font(.subheadline)
+                    // At the accessibility sizes the two took most of a half-height
+                    // sheet, and the entry could not be seen above them.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .buttonStyle(.plain)
                     .foregroundStyle(StudyPalette.accent)
-                    .accessibilityIdentifier("study.find-all")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                    findAllHeight = $0
+                    actionsHeight = $0
                 }
             }
         }
@@ -138,6 +142,33 @@ struct StudyPopupSheet: View {
         .accessibilityIdentifier("study.popup")
     }
 
+    /// What can be done with an entry, at the foot of the sheet.
+    @ViewBuilder
+    private func actions(for entry: PSInfoPopupContent) -> some View {
+        if let searchTerm = entry.searchTerm {
+            action("StrongsSearchFindAll", systemImage: "magnifyingglass") {
+                findAllOccurrences(searchTerm)
+            }
+            .accessibilityIdentifier("study.find-all")
+        }
+        if let lexiconEntry = entry.lexiconEntry {
+            action("StudyOpenInDictionary", systemImage: "character.book.closed") {
+                openInDictionary(lexiconEntry)
+            }
+            .accessibilityIdentifier("study.open-dictionary")
+        }
+    }
+
+    private func action(_ title: LocalizedStringKey, systemImage: String,
+                        perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Label(title, systemImage: systemImage)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 13)
+                .contentShape(.rect)
+        }
+    }
+
     /// An entry on its own: a Strong's number, a morph tag or a footnote tapped
     /// in the KJV's text, or an entry a cross-link led to.
     @ViewBuilder
@@ -151,7 +182,9 @@ struct StudyPopupSheet: View {
             backBar
         }
         if entry.isStrongsEntry {
-            StudyPopupHeader(content: entry)
+            StudyPopupHeader(title: entry.contextTitle, reference: entry.reference,
+                             lemma: entry.lemma, transliteration: entry.transliteration,
+                             isHebrew: entry.isHebrew)
         }
         EntryTextView(
             // Parsed ONCE, on the content object that owns the HTML; building it here
@@ -254,11 +287,21 @@ struct StudyPopupSheet: View {
     }
 }
 
-/// The lemma header. When the lexeme parses, the WORD is the hero and the
-/// reference folds into the subtitle; when it does not, the reference becomes the
-/// hero.
-private struct StudyPopupHeader: View {
-    let content: PSInfoPopupContent
+/// The lemma header, of a popup and of the Dictionary's page. When the lexeme
+/// parses, the WORD is the hero and the reference folds into the subtitle; when it
+/// does not, the reference becomes the hero.
+struct StudyPopupHeader: View {
+    /// The lexicon it is from.
+    let title: String?
+    let reference: String?
+    let lemma: String?
+    let transliteration: String?
+    /// A last line, on the Dictionary's page: how the word is said, or what a
+    /// grammar code means. A popup's entry says so itself.
+    var note: String?
+    let isHebrew: Bool
+    /// The sheet's, which clears its grabber.
+    var topInset: CGFloat = 24
 
     var body: some View {
         HStack(alignment: .top, spacing: 13) {
@@ -276,17 +319,22 @@ private struct StudyPopupHeader: View {
                 Text(hero)
                     .font(heroFont)
                     .foregroundStyle(.primary)
-                if let transliteration = content.transliteration {
+                if let transliteration {
                     Text(transliteration)
                         .font(.subheadline.italic())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                if let note {
+                    Text(note)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.init(top: 24, leading: 20, bottom: 16, trailing: 20))
+        .padding(.init(top: topInset, leading: 20, bottom: 16, trailing: 20))
         .overlay(alignment: .bottom) {
             Divider()
         }
@@ -294,27 +342,25 @@ private struct StudyPopupHeader: View {
     }
 
     private var subtitle: String? {
-        guard content.lemma != nil, let reference = content.reference else {
-            return content.contextTitle
-        }
-        return [content.contextTitle, reference]
+        guard lemma != nil, let reference else { return title }
+        return [title, reference]
             .compactMap { $0 }
             .joined(separator: " · ")
     }
 
     private var hero: String {
-        content.lemma ?? content.reference ?? ""
+        lemma ?? reference ?? ""
     }
 
     /// The bundled script font at 40pt for a parsed lemma, scaled for Dynamic
-    /// Type; a plain semibold 28pt for the reference fallback. `Font.custom(…,
+    /// Type; the semibold title style, 28pt too, for the reference fallback. `Font.custom(…,
     /// relativeTo:)` falls back to the system font if the custom family is not
     /// registered.
     private var heroFont: Font {
-        guard content.lemma != nil else {
-            return .system(size: 28, weight: .semibold)
+        guard lemma != nil else {
+            return .title.weight(.semibold)
         }
-        let name = content.isHebrew
+        let name = isHebrew
             ? AppConstants.hebrewStrongsFontName
             : AppConstants.greekStrongsFontName
         return .custom(name, size: 40, relativeTo: .largeTitle)

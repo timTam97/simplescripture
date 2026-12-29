@@ -43,6 +43,11 @@ visual assets before publication.
   does not require derived data to be shared alike, but like CC BY-SA it forbids
   legal or technical measures that stop recipients using what it permits, so the
   App Store question in the Robinson row below applies to this data too.
+- On 29 December 2026 the Dictionary added `Resources/PSLexicon.sqlite`, made from
+  the KJV module, the three lexicons and the STEPBible data that the app already
+  has. `tools/lexicon/README.md` has its licence and how it is made. The notices of
+  the lexicons and of STEPBible say what the app changes in them and takes from
+  them. The assessment below predates it.
 - Attribution and license access are now implemented. The remaining release
   permission, corresponding-source and content-reuse findings remain open.
 

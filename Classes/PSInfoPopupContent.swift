@@ -27,6 +27,9 @@ final class PSInfoPopupContent: NSObject {
     let lemma: String?
     /// The transliteration (e.g. "ho"), parsed from the first `{…}` token.
     let transliteration: String?
+    /// The entry this is, for the Dictionary to open. nil for a footnote, and for
+    /// a number or a code the lexicons do not have.
+    let lexiconEntry: LexiconEntryID?
 
     /// The parsed entry, built ONCE per content object (memoized here rather than
     /// in view state, so a body evaluation never re-scans the entry). Main-actor
@@ -48,8 +51,9 @@ final class PSInfoPopupContent: NSObject {
         reference?.hasPrefix("H") ?? false
     }
 
-    init(html: String) {
+    init(html: String, lexiconEntry: LexiconEntryID? = nil) {
         self.entryHTML = html
+        self.lexiconEntry = lexiconEntry
         self.contextTitle = nil
         self.reference = nil
         self.searchTerm = nil
@@ -71,6 +75,8 @@ final class PSInfoPopupContent: NSObject {
         self.searchTerm = allowsSearch ? normalizedReference : nil
         self.lemma = lexeme.lemma
         self.transliteration = lexeme.transliteration
+        self.lexiconEntry = rawEntry == nil
+            ? nil : LexiconEntryID(strongsReference: normalizedReference)
     }
 
     /// The content for a lexicon entry reached by tapping a cross-link inside
@@ -101,7 +107,8 @@ final class PSInfoPopupContent: NSObject {
             // (measured: all 14,989 hrefs address one of the two Strong's lexicons),
             // and a morph code is not a Strong's reference — so render the body with
             // no lemma header rather than inventing a prefix for it.
-            return PSInfoPopupContent(html: entry)
+            return PSInfoPopupContent(html: entry,
+                                      lexiconEntry: LexiconEntryID(module: module, key: key))
         }
         return PSInfoPopupContent(
             strongsHTML: entry,

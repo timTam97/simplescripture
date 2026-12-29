@@ -4,6 +4,9 @@ StrongsRealGreek · Version 1.5-150704
 
 The original CrossWire SWORD module was converted into the app’s bundled content store. The content retains the permissions and notices below.
 
+Changes made for this app
+The Dictionary shows each word, its transliteration and its pronunciation above the definition, and leaves out the word’s beta code. The pronunciation of another form named in a definition is in brackets. The numbers Strong did not use are not listed. The lists, the search and the counts of how the King James Version translates a word were made from these entries, CrossWire’s King James module and STEPBible’s data.
+
 Original module notices are preserved below; historical contact details and source addresses are reproduced as supplied.
 
 Ulrik Sandborg-Petersen's content from https://github.com/morphgnt/strongs-dictionary-xml/downloads.

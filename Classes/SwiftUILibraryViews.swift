@@ -1,253 +1,11 @@
 import SwiftUI
 import Observation
 
-struct DictionaryView: View {
-    let library: LibraryModel
-    /// Handed on to the entry screen, which is the only thing here that reads it.
-    /// Holding the reference subscribes nothing.
-    let settings: SettingsModel
-    /// The Library workspace's section switch, hosted in this view's own toolbar.
-    /// Each section owns its `NavigationStack`, so the picker has to be declared
-    /// inside each of them — see `LibraryWorkspace`.
-    @Binding var section: LibrarySection
-
-    var body: some View {
-        @Bindable var library = library
-
-        NavigationStack {
-            DictionaryKeyList(library: library)
-                // Value-based navigation: the entry is loaded HERE, on push,
-                // not when a row is realized — see `DictionaryKeyList`.
-                // `String` is unambiguous in this stack: it declares no other
-                // typed destination, and `DictionaryEntryView` resolves its
-                // cross-links in place rather than pushing another screen.
-                .navigationDestination(for: String.self) { key in
-                    if let entry = library.dictionaryEntry(key: key) {
-                        DictionaryEntryView(
-                            initialEntry: entry,
-                            library: library,
-                            settings: settings
-                        )
-                    }
-                }
-                .navigationBarTitleDisplayMode(.inline)
-                .searchable(
-                    text: $library.dictionaryQuery,
-                    placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: Text("DictionarySearchPlaceholderText")
-                )
-                .keepsTabBarWhileSearching()
-                .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        LibrarySectionPicker(section: $section)
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        DictionaryModuleMenu(library: library)
-                    }
-                }
-                .task {
-                    library.reloadDictionary()
-                }
-        }
-    }
-}
-
-private struct DictionaryKeyList: View {
-    let library: LibraryModel
-
-    var body: some View {
-        List {
-            if library.dictionaryModule == nil {
-                ContentUnavailableView(
-                    "DictionaryNoneLoaded",
-                    systemImage: "books.vertical"
-                )
-                .listRowBackground(Color.clear)
-            } else if library.visibleDictionaryKeys.isEmpty {
-                ContentUnavailableView.search(text: library.dictionaryQuery)
-                    .listRowBackground(Color.clear)
-            } else {
-                ForEach(library.visibleDictionaryKeys, id: \.self) { key in
-                    // `NavigationLink(value:)`, NOT the destination-closure form: a
-                    // `@ViewBuilder` destination is built when the ROW is realized, which
-                    // would run a `dictEntry` lookup (SQLite read + zlib inflate, on the
-                    // main actor) for every row scrolled past — 8,674 in Strong's Hebrew.
-                    // The row carries its own KEY, never an index into a list the search
-                    // field is narrowing; `navigationDestination` resolves it on push.
-                    NavigationLink(value: key) {
-                        Text(key)
-                    }
-                    .accessibilityIdentifier("dictionary.key.\(key)")
-                }
-            }
-        }
-        .listStyle(.plain)
-    }
-}
-
-private struct DictionaryModuleMenu: View {
-    let library: LibraryModel
-
-    var body: some View {
-        Menu {
-            ForEach(DictionaryModuleChoice.all) { choice in
-                Button {
-                    library.selectDictionary(module: choice.id)
-                } label: {
-                    Label {
-                        Text(choice.title)
-                    } icon: {
-                        if library.dictionaryModule == choice.id {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-                .accessibilityIdentifier("dictionary.module.\(choice.id)")
-            }
-        } label: {
-            Image(systemName: "books.vertical")
-        }
-        .accessibilityLabel(Text("TabBarTitleDictionary"))
-        .accessibilityIdentifier("dictionary.module-menu")
-    }
-}
-
-private struct DictionaryModuleChoice: Identifiable {
-    let id: String
-    let title: String
-
-    static let all = [
-        DictionaryModuleChoice(
-            id: BundledModules.strongsGreek,
-            title: "Strong's Greek"
-        ),
-        DictionaryModuleChoice(
-            id: BundledModules.strongsHebrew,
-            title: "Strong's Hebrew"
-        ),
-        DictionaryModuleChoice(
-            id: BundledModules.morphGreek,
-            title: "Robinson"
-        ),
-    ]
-}
-
-private struct DictionaryEntryView: View {
-    let library: LibraryModel
-    let settings: SettingsModel
-
-    /// Caches the parse of the entry currently on screen, keyed by its identity.
-    ///
-    /// A reference type held in `@State`, deliberately:
-    ///
-    /// - Not on `DictionaryEntryDocument`: it is a value type whose synthesized
-    ///   `Equatable` must not grow a non-equatable memo.
-    /// - Not in `body`: that re-runs the tag scanner on every update.
-    /// - **Not `@State private var parsed = Parsed(entry)`**: `State(initialValue:)`
-    ///   is an EAGER parameter, re-evaluated every time SwiftUI re-creates the view
-    ///   struct, so it would only move the cost from `body` to `init`. A class costs
-    ///   one throwaway empty allocation per init, and parses only for an entry it
-    ///   has not seen.
-    ///
-    /// Mutating it from `body` is safe because it is NOT observable: filling the
-    /// cache cannot invalidate the view reading it.
-    private final class EntryDocumentCache {
-        private var key: DictionaryEntryDocument.ID?
-        private var document: EntryDocument?
-
-        func document(for entry: DictionaryEntryDocument) -> EntryDocument {
-            if key == entry.id, let document { return document }
-            let built = PSEntryDocumentBuilder.build(html: entry.html)
-            key = entry.id
-            document = built
-            return built
-        }
-    }
-
-    @State private var shown: DictionaryEntryDocument
-    @State private var cache = EntryDocumentCache()
-
-    init(
-        initialEntry: DictionaryEntryDocument,
-        library: LibraryModel,
-        settings: SettingsModel
-    ) {
-        self.library = library
-        self.settings = settings
-        _shown = State(initialValue: initialEntry)
-    }
-
-    var body: some View {
-        EntryTextView(
-            document: cache.document(for: shown),
-            openLink: { link in
-                guard case .lexicon(let module, let key) = link else { return }
-                shown = library.dictionaryEntry(module: module, key: key)
-            },
-            topInset: 8,
-            // Not `EntryTextView`'s default. That reads the font from `UserDefaults`
-            // when this body runs, and nothing else this body reads changes with
-            // the font. This workspace is persistent: the entry is still up when the
-            // user comes back from Settings, and with no dependency on the model
-            // nothing rebuilds it. MEASURED (iOS 27.2) with the default: a line of
-            // the entry was 16 pt tall with the size at 10 and still 16 pt after it
-            // was set to 36 (`testOpenDictionaryEntryFollowsAFontSizeChange`). The
-            // study popup keeps the default because it is a sheet, and Settings
-            // cannot be reached while one is open.
-            style: .current(observing: settings)
-        )
-        // Following a cross-link swaps the entry in place, so the scroll offset has
-        // to reset with it — the same reason `StudyPopupSheet` puts an `.id` on its
-        // `EntryTextView`. A font change leaves the id alone, so the scroll view is
-        // not replaced under the reader.
-        .id(shown.id)
-        .navigationTitle(shown.key)
-        .navigationBarTitleDisplayMode(.inline)
-        .accessibilityIdentifier("dictionary.entry")
-    }
-}
-
-struct BookmarksView: View {
-    let library: LibraryModel
-    @Binding var section: LibrarySection
-    let openBookmark: (String) -> Void
-
-    @State private var path: [UUID] = []
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            BookmarkFolderScreen(
-                library: library,
-                parentID: nil,
-                title: String(localized: "BookmarksTitle"),
-                // Only the ROOT folder screen hosts the section switch. A pushed
-                // folder shows its own name and a back button, which is the
-                // navigation the user is actually in at that point.
-                section: $section,
-                openBookmark: openBookmark
-            )
-            .navigationDestination(for: UUID.self) { folderID in
-                if let folder = library.bookmarkNode(id: folderID),
-                   case .folder = folder.kind {
-                    BookmarkFolderScreen(
-                        library: library,
-                        parentID: folderID,
-                        title: folder.name ?? "",
-                        section: nil,
-                        openBookmark: openBookmark
-                    )
-                }
-            }
-        }
-    }
-}
-
-private struct BookmarkFolderScreen: View {
+/// The bookmarks of a folder, or of none: the Library's Bookmarks section.
+struct BookmarkFolderScreen: View {
     let library: LibraryModel
     let parentID: UUID?
     let title: String
-    /// Non-nil only on the root screen; a pushed folder shows its own title.
-    let section: Binding<LibrarySection>?
     let openBookmark: (String) -> Void
 
     @State private var renameTarget: BookmarkNode? = nil
@@ -329,14 +87,9 @@ private struct BookmarkFolderScreen: View {
                 before: destinationID
             )
         }
-        .navigationTitle(section == nil ? title : "")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let section {
-                ToolbarItem(placement: .principal) {
-                    LibrarySectionPicker(section: section)
-                }
-            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     folderDraft = BookmarkFolderDraft(
@@ -397,7 +150,7 @@ private struct BookmarkItemAction: View {
         VStack(spacing: 0) {
             switch node.kind {
             case .folder:
-                NavigationLink(value: node.id) {
+                NavigationLink(value: LibraryPage.folder(node.id)) {
                     BookmarkRow(node: node)
                 }
             case .bookmark:
@@ -647,82 +400,75 @@ private struct BookmarkColorChoice: Identifiable {
 
 struct HistoryView: View {
     let library: LibraryModel
-    @Binding var section: LibrarySection
     let openHistoryEntry: (HistoryEntry) -> Void
 
     @State private var deleteTarget: HistoryEntry? = nil
     @State private var confirmingClear = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if library.history.isEmpty {
-                    ContentUnavailableView(
-                        "HistoryTitle",
-                        systemImage: "clock.arrow.circlepath"
-                    )
-                    .listRowBackground(Color.clear)
+        List {
+            if library.history.isEmpty {
+                ContentUnavailableView(
+                    "HistoryTitle",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .listRowBackground(Color.clear)
+            }
+            ForEach(library.history) { entry in
+                Button {
+                    openHistoryEntry(entry)
+                } label: {
+                    HistoryRow(entry: entry)
+                        .contentShape(Rectangle())
                 }
-                ForEach(library.history) { entry in
-                    Button {
-                        openHistoryEntry(entry)
+                .buttonStyle(.plain)
+                // A STABLE identifier: `hashValue` is reseeded every launch, so an
+                // out-of-process XCUITest could never compute it. Reference plus module
+                // is the row's own key and needs no change to the persisted row.
+                .accessibilityIdentifier(
+                    "history.item.\(entry.reference ?? "")"
+                        + "|\(entry.moduleName ?? "")"
+                )
+                .swipeActions(allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        deleteTarget = entry
                     } label: {
-                        HistoryRow(entry: entry)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    // A STABLE identifier: `hashValue` is reseeded every launch, so an
-                    // out-of-process XCUITest could never compute it. Reference plus module
-                    // is the row's own key and needs no change to the persisted row.
-                    .accessibilityIdentifier(
-                        "history.item.\(entry.reference ?? "")"
-                            + "|\(entry.moduleName ?? "")"
-                    )
-                    .swipeActions(allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            deleteTarget = entry
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+                        Label("Delete", systemImage: "trash")
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .swipeActionsContainer()
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // No Close button: as a workspace section there is nothing to close.
-                ToolbarItem(placement: .principal) {
-                    LibrarySectionPicker(section: $section)
+        }
+        .listStyle(.insetGrouped)
+        .swipeActionsContainer()
+        .toolbar {
+            // No Close button: as a workspace section there is nothing to close.
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    confirmingClear = true
+                } label: {
+                    Image(systemName: "trash")
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        confirmingClear = true
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .disabled(library.history.isEmpty)
-                    .accessibilityLabel(Text("HistoryClearButtonTitle"))
-                    .accessibilityIdentifier("history.clear")
-                }
+                .disabled(library.history.isEmpty)
+                .accessibilityLabel(Text("HistoryClearButtonTitle"))
+                .accessibilityIdentifier("history.clear")
             }
-            .confirmationDialog(
-                "HistoryClearConfirmationTitle",
-                isPresented: $confirmingClear
-            ) {
-                Button("HistoryClearButtonTitle", role: .destructive) {
-                    library.clearHistory()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("HistoryClearConfirmationMessage")
+        }
+        .confirmationDialog(
+            "HistoryClearConfirmationTitle",
+            isPresented: $confirmingClear
+        ) {
+            Button("HistoryClearButtonTitle", role: .destructive) {
+                library.clearHistory()
             }
-            .confirmationDialog("Delete", item: $deleteTarget) { entry in
-                Button("Delete", role: .destructive) {
-                    library.removeHistory(id: entry.id)
-                }
-                Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("HistoryClearConfirmationMessage")
+        }
+        .confirmationDialog("Delete", item: $deleteTarget) { entry in
+            Button("Delete", role: .destructive) {
+                library.removeHistory(id: entry.id)
             }
+            Button("Cancel", role: .cancel) {}
         }
     }
 }

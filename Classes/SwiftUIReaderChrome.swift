@@ -391,7 +391,7 @@ enum ReaderReferenceFit {
     /// short of the first tab stayed, one that ended 14.75 pt short was dropped.
     static let itemSpacing: CGFloat = 16
     /// The switch's glass circle, at every Dynamic Type size (its frame; it draws
-    /// wider, see CLAUDE.md).
+    /// wider, see CLAUDE.md). The Dictionary's Back is another (measured, iOS 27.3).
     static let modeSwitchWidth: CGFloat = 36
     /// How much wider the control is in the leading slot than at `.principal`:
     /// the bar gives each chevron button 6 pt more padding on both sides there
@@ -428,9 +428,19 @@ enum ReaderReferenceFit {
         firstTabMinX: CGFloat,
         cornerInsets: RectangleCornerInsets
     ) -> Bool {
-        let leadingEnd = leadingStart(cornerInsets: cornerInsets)
-            + modeSwitchWidth + itemSpacing + referenceWidth
-        return leadingEnd + itemSpacing <= firstTabMinX
+        fitsLeading(itemWidths: [modeSwitchWidth, referenceWidth],
+                    firstTabMinX: firstTabMinX, cornerInsets: cornerInsets)
+    }
+
+    /// The same for any leading items. The Library asks it for its section switch
+    /// (`LibraryWorkspace`).
+    static func fitsLeading(
+        itemWidths: [CGFloat],
+        firstTabMinX: CGFloat,
+        cornerInsets: RectangleCornerInsets
+    ) -> Bool {
+        itemWidths.reduce(leadingStart(cornerInsets: cornerInsets)) { $0 + $1 + itemSpacing }
+            <= firstTabMinX
     }
 
     /// The control's leading-slot width, from a measurement taken in either slot.
@@ -476,6 +486,67 @@ enum ReaderReferenceFit {
             if let found = tabBarController(in: child) { return found }
         }
         return nil
+    }
+}
+
+/// What a workspace has to know to put a control on the tab bar's row.
+struct TabBarRow: Equatable {
+    /// The first tab's leading edge, read from UIKit whenever the tab bar can have
+    /// moved. nil keeps a control on the second row, where it always shows.
+    var firstTabMinX: CGFloat?
+    /// The workspace's corners: where the system's window controls show.
+    var cornerInsets = RectangleCornerInsets()
+}
+
+extension View {
+    /// Keeps `row` up to date. Goes on a workspace's `NavigationStack`, which is as
+    /// wide as the window.
+    func readsTabBarRow(into row: Binding<TabBarRow>) -> some View {
+        modifier(TabBarRowReader(row: row))
+    }
+}
+
+private struct TabBarRowReader: ViewModifier {
+    @Binding var row: TabBarRow
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGSize.self, of: \.size) { _ in
+                refreshTabBarEdge()
+            }
+            .onGeometryChange(for: RectangleCornerInsets.self, of: \.containerCornerInsets) { insets in
+                row.cornerInsets = insets
+                refreshTabBarEdge()
+            }
+            .onChange(of: dynamicTypeSize) {
+                refreshTabBarEdge()
+            }
+            .onAppear {
+                refreshTabBarEdge()
+            }
+    }
+
+    /// Reads the tab bar's edge now, and again on the next turn of the run loop.
+    ///
+    /// Now, because at launch it is already laid out when the reader's first
+    /// geometry arrives, and the main thread can be busy for a while after
+    /// (MEASURED: a deferred read alone landed 164 ms later, with the control on
+    /// the second row meanwhile). Again, because a rotation reports the reader's
+    /// new size before the tab bar has moved.
+    private func refreshTabBarEdge() {
+        readTabBarEdge()
+        DispatchQueue.main.async {
+            readTabBarEdge()
+        }
+    }
+
+    private func readTabBarEdge() {
+        let edge = ReaderReferenceFit.floatingTabBarLeadingEdge()
+        if edge != row.firstTabMinX {
+            row.firstTabMinX = edge
+        }
     }
 }
 
@@ -571,7 +642,6 @@ struct ReaderScreen: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var chrome: ReaderChromeModel { reading.activePane.chrome }
 
@@ -585,11 +655,7 @@ struct ReaderScreen: View {
     /// control reports its width from the leading slot even when the bar drops it
     /// there (MEASURED: a pill too wide to fit, every control gone, reported 190 pt).
     @State private var referenceWidth = ReaderReferenceFit.defaultLeadingWidth
-    /// The first tab's leading edge, read from UIKit whenever the tab bar can have
-    /// moved. nil keeps the control on the second row, where it always shows.
-    @State private var firstTabMinX: CGFloat?
-    /// The reader's corners: where the system's window controls show.
-    @State private var cornerInsets = RectangleCornerInsets()
+    @State private var tabBarRow = TabBarRow()
 
     /// Where ‹ reference › goes. At a regular width the tab bar floats at the
     /// TOP, in the navigation bar's centre, and pushes a `.principal` item down to
@@ -609,38 +675,17 @@ struct ReaderScreen: View {
         guard horizontalSizeClass == .regular,
               // The arithmetic is left to right; the app is English only.
               layoutDirection == .leftToRight,
-              let firstTabMinX
+              let firstTabMinX = tabBarRow.firstTabMinX
         else { return false }
         return ReaderReferenceFit.fitsLeading(
             referenceWidth: referenceWidth,
             firstTabMinX: firstTabMinX,
-            cornerInsets: cornerInsets
+            cornerInsets: tabBarRow.cornerInsets
         )
     }
 
     private var referencePlacement: ToolbarItemPlacement {
         referenceGoesLeading ? .topBarLeading : .principal
-    }
-
-    /// Reads the tab bar's edge now, and again on the next turn of the run loop.
-    ///
-    /// Now, because at launch it is already laid out when the reader's first
-    /// geometry arrives, and the main thread can be busy for a while after
-    /// (MEASURED: a deferred read alone landed 164 ms later, with the control on
-    /// the second row meanwhile). Again, because a rotation reports the reader's
-    /// new size before the tab bar has moved.
-    private func refreshTabBarEdge() {
-        readTabBarEdge()
-        DispatchQueue.main.async {
-            readTabBarEdge()
-        }
-    }
-
-    private func readTabBarEdge() {
-        let edge = ReaderReferenceFit.floatingTabBarLeadingEdge()
-        if edge != firstTabMinX {
-            firstTabMinX = edge
-        }
     }
 
     /// A width the control reported from its own slot. A report from the slot it
@@ -734,7 +779,8 @@ struct ReaderScreen: View {
                         word: popup.word,
                         entries: popup.entries,
                         initial: popup.initial,
-                        findAllOccurrences: reading.startStrongsSearch
+                        findAllOccurrences: reading.startStrongsSearch,
+                        openInDictionary: reading.openInDictionary
                     )
                 }
                 .sheet(item: $reading.bookmarkDraft) { draft in
@@ -775,19 +821,7 @@ struct ReaderScreen: View {
         // multitasking mode switch can bring them with no change of size), a text
         // size change (the tab bar grows with it), and a return to the Read tab,
         // which may have missed any of those while it was away.
-        .onGeometryChange(for: CGSize.self, of: \.size) { _ in
-            refreshTabBarEdge()
-        }
-        .onGeometryChange(for: RectangleCornerInsets.self, of: \.containerCornerInsets) { insets in
-            cornerInsets = insets
-            refreshTabBarEdge()
-        }
-        .onChange(of: dynamicTypeSize) {
-            refreshTabBarEdge()
-        }
-        .onAppear {
-            refreshTabBarEdge()
-        }
+        .readsTabBarRow(into: $tabBarRow)
     }
 
     /// The pane on screen, then the other one — see `readerPanes`.

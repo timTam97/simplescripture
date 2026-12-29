@@ -439,18 +439,6 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
         )
     }
 
-    /// Selects a workspace by its tab, which is in the tab bar on an iPhone and
-    /// in the row at the top on an iPad.
-    @MainActor
-    private func selectTab(_ label: String) {
-        let inTheTabBar = app.tabBars.buttons[label]
-        let tab = inTheTabBar.exists ? inTheTabBar : app.buttons[label].firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), "There is no \(label) tab.")
-        tab.tap()
-        XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 5),
-                      "\(label) was not selected.")
-    }
-
     /// Chooses a row of the reader's display menu.
     @MainActor
     private func tapInTheMenu(_ row: String) {

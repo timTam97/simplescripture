@@ -34,7 +34,7 @@ struct SearchView: View {
             // `safeAreaInset(edge: .top)`, which sits *under* the navigation bar's
             // large-title region. With a large title, overscrolling revealed the
             // title and search drawer below the opaque bar (and left ~200pt of empty
-            // space at rest). `DictionaryView` pins its title inline for the same
+            // space at rest). `LibraryWorkspace` pins its title inline for the same
             // reason.
             .navigationBarTitleDisplayMode(.inline)
             .toolbarMinimizationBehavior(.never, for: .navigationBar)

@@ -1218,7 +1218,7 @@ private struct SelectionDismissalTap: UIGestureRecognizerRepresentable {
     }
 }
 
-private extension View {
+extension View {
     /// See `ReaderTextSelection`.
     func putsSelectionAwayOnTap() -> some View {
         gesture(SelectionDismissalTap())
@@ -1822,7 +1822,7 @@ struct EntryTextView: View {
     /// The default is resolved when the PARENT's body builds this view, and a
     /// `UserDefaults` read subscribes that body to nothing. A parent that can
     /// stay on screen across a Settings change must pass
-    /// `.current(observing:)` instead, as `DictionaryEntryView` does.
+    /// `.current(observing:)` instead, as `DictionaryEntryPage` does.
     var style: ChapterTextRenderer.Style = .current()
     /// Whether the body renders in the SYSTEM face instead of the user's font.
     /// Footnotes, morph entries and the Dictionary use the user's font; the
