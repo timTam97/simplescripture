@@ -48,6 +48,10 @@ or to its neighbour. That data is licensed under
 `tools/interlinear/README.md` for what the licence asks. The app credits it in
 `Resources/Notices/STEPBible.txt`.
 
+A grammar code that STEPBible does not have is described from Robinson's own entry. Those
+descriptions, as Robinson's text, are under Creative Commons Attribution-ShareAlike 3.0
+(`Resources/Notices/Robinson.txt`).
+
 ## What is in it
 
 `content_meta`: `schemaVersion`, `module` (the Bible that was counted), `entryCount`,

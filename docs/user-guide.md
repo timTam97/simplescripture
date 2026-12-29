@@ -37,7 +37,8 @@ morphology where the selected resource supplies them. When a word translates
 more than one original word, the entry offers each of its numbers at the top.
 A few numbers have no English word of their own (such as a Greek article) and
 appear only with Numbers or in the interlinear mode. Links inside an entry let you continue your word
-study.
+study, and **Open in Dictionary** shows the word's own page in the
+[Dictionary](#dictionary).
 
 With words selected, a tap anywhere on the page puts the selection away and
 opens nothing. Tap again to open an entry.
@@ -99,6 +100,30 @@ reference and passage text.
 
 Return to saved bookmarks and reading history, or browse the dictionaries.
 Bookmark folders help organise passages and can carry a highlight colour.
+
+### Dictionary
+
+Choose **Greek**, **Hebrew** or **Grammar** to list the words of the Bible or
+Robinson's grammar codes. Each word is listed with its pronunciation in English
+letters, a short meaning and the number of times the KJV has it. The letters down
+the side of the Greek and Hebrew lists take you to that part of the alphabet.
+
+The search field looks in all three at once. Type a word in English, a Greek or
+Hebrew word in its own letters or in English ones (`agape`, `elohim`), or a
+Strong's number (`G26`). Accents and vowel points make no difference.
+
+A word's page has its definition, the ways the KJV translates it with a count of
+each, and the related words. A grammar code's page explains the code in plain
+English.
+
+- **Find all occurrences** lists the verses the KJV tags with the word. Where the
+  KJV leaves many of a word's verses untagged, the page says how many there are.
+- Tap the star on a page, or swipe a word in a list, to save the word. The star
+  beside Grammar has your saved words and the words you read last.
+
+On an iPad the list and the page are side by side, where the window is wide enough.
+**Reset**, on the app's page in iOS Settings, clears the words you read last and
+keeps the ones you saved.
 
 SimpleScripture has its own app identity. It does not automatically import
 bookmarks, preferences or history from an existing PocketSword installation.
