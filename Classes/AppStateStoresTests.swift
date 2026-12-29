@@ -4945,13 +4945,184 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(reported, Array(1...12))
     }
 
+    // MARK: Drawing a tall text
+
+    /// The band covers the screen and a good way past it wherever the reader is, on
+    /// every size of screen, and is never taller than can be drawn (issue #50).
+    func testTheDrawnBandCoversTheScreenWhereverTheReaderIs() {
+        // An iPhone 18 Pro and Pro Max, a small iPhone, and an iPad Pro 13-inch.
+        for (screen, scale) in [(874, 3), (956, 3), (667, 2), (1376, 2)] as [(CGFloat, CGFloat)] {
+            let tallest = TextDrawingBand.tallest / scale
+            for height in [tallest + 1, tallest * 1.5, 180_000] {
+                XCTAssertFalse(TextDrawingBand.fits(height, displayScale: scale))
+                var bands: Set<Range<CGFloat>> = []
+                // From the text's top at the foot of the screen to its foot at the top.
+                let places = stride(from: -screen, through: height, by: height / 997)
+                for top in places {
+                    let band = TextDrawingBand.band(
+                        ofTextHeight: height, visible: top...(top + screen),
+                        displayScale: scale
+                    )
+                    bands.insert(band)
+                    XCTAssertEqual(band.upperBound - band.lowerBound, tallest, accuracy: 0.01)
+                    XCTAssertLessThanOrEqual(band.lowerBound, max(0, top - 400))
+                    XCTAssertGreaterThanOrEqual(band.upperBound,
+                                                min(height, top + screen + 400) - 0.01)
+                }
+                // It moves in steps, not with every point scrolled.
+                XCTAssertLessThanOrEqual(CGFloat(bands.count),
+                                         height * scale / TextDrawingBand.step + 2)
+            }
+            XCTAssertTrue(TextDrawingBand.fits(tallest, displayScale: scale))
+            XCTAssertEqual(
+                TextDrawingBand.band(ofTextHeight: 180_000, visible: nil, displayScale: scale),
+                0..<tallest, "A text whose place is not known is drawn from its top."
+            )
+        }
+    }
+
+    /// A text is drawn by its row's renderer or by the band's, never by both and
+    /// never by neither, on either side of the height that parts them. The row's
+    /// records every verse either way.
+    @MainActor
+    func testATextIsDrawnByOneRendererOnEitherSideOfTheLimit() throws {
+        let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
+        let scale: CGFloat = 2
+        func text(lines: Int) -> Text {
+            (1...lines).reduce(Text(verbatim: "")) { text, line in
+                let piece = Text(verbatim: "MMMM" + (line == lines ? "" : "\n"))
+                    .customAttribute(VerseTextAttribute(verse: line))
+                return Text("\(text)\(piece)")
+            }
+        }
+        /// The ink in each line's part of the picture.
+        func ink(_ renderer: some TextRenderer, lines: Int) throws -> [Int] {
+            let image = ImageRenderer(content: text(lines: lines)
+                .font(.custom(font.fontName, fixedSize: font.pointSize))
+                .foregroundStyle(.black)
+                .textRenderer(renderer)
+                // Something is always drawn: a picture of nothing came back as the
+                // picture before it.
+                .background(.white))
+            image.scale = scale
+            let picture = try XCTUnwrap(image.cgImage)
+            // Nor is one drawn whole that is taller than a renderer's drawing can be.
+            XCTAssertLessThan(picture.height, 8192)
+            let width = picture.width, grey = greyPixels(of: picture)
+            return (0..<lines).map { line in
+                let rows = (picture.height * line / lines)..<(picture.height * (line + 1) / lines)
+                return grey[(rows.lowerBound * width)..<(rows.upperBound * width)]
+                    .count { $0 < 128 }
+            }
+        }
+        let lineHeight = font.lineHeight
+        let limit = Int(TextDrawingBand.tallest / scale / lineHeight)
+        for lines in [limit - 1, limit, limit + 1, limit + 2] {
+            let store = VerseLayoutStore()
+            let row = try ink(VerseTrackingTextRenderer(layoutStore: store), lines: lines)
+            let band = try ink(TextBandRenderer(band: 0..<CGFloat.infinity), lines: lines)
+            let fits = lines <= limit
+            XCTAssertTrue(row.allSatisfy { fits ? $0 > 0 : $0 == 0 }, "\(lines) lines, by the row")
+            XCTAssertTrue(band.allSatisfy { fits ? $0 == 0 : $0 > 0 }, "\(lines) lines, by the band")
+            XCTAssertEqual(store.verse(at: lineHeight * (CGFloat(lines) - 0.5), fallback: 0), lines)
+        }
+
+        // The lines the band touches, and no others.
+        let lines = limit + 20
+        let band = try ink(TextBandRenderer(band: (lineHeight * 10.5)..<(lineHeight * 20.5)),
+                           lines: lines)
+        XCTAssertEqual(band.indices.filter { band[$0] > 0 }, Array(10...20))
+    }
+
+    /// A paragraph many times too tall to be drawn whole is drawn wherever the
+    /// scroll view is, and drawing it moves the scroll view nowhere.
+    ///
+    /// Moved with no finger, which is when a new layout in the scroll view's content
+    /// sends it back: with the band in the row's own layout the second step went
+    /// back to the top (`drawsTallText(_:lineSpacing:)`).
+    @MainActor
+    func testATallParagraphIsDrawnWhereverItIsScrolledTo() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        try withPreservedPanePositionKeys { _, _ in
+            let pane = ReaderPaneModel(mode: .bible)
+            pane.versePerLine = false
+            // Not the saved size: the paragraph has to be a tall one on an iPad too.
+            pane.textStyle = ChapterTextRenderer.Style(
+                fontName: "Georgia", fontSize: 28, lineSpacingMultiple: 1.4
+            )
+            pane.document = ChapterDocument(verses: (1...300).map {
+                ChapterVerse(number: $0, runs: [InlineRun(
+                    text: "In the beginning God created the heaven and the earth, "
+                        + "and so on and so forth for a while."
+                )])
+            })
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: ChapterTextView(pane: pane))
+            window.isHidden = false
+            defer { window.isHidden = true }
+            func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15)) }
+            settle()
+
+            func scrollView(in view: UIView) -> UIScrollView? {
+                (view as? UIScrollView)
+                    ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+            }
+            let scroll = try XCTUnwrap(scrollView(in: window))
+            XCTAssertGreaterThan(scroll.contentSize.height * window.traitCollection.displayScale,
+                                 8192 * 3, "The paragraph is not tall enough to ask anything.")
+            for step in 0..<12 {
+                if step > 0 { scroll.contentOffset.y += 500 }
+                let asked = scroll.contentOffset.y
+                settle()
+                XCTAssertEqual(scroll.contentOffset.y, asked, accuracy: 0.5,
+                               "Step \(step) did not stay where it was put.")
+                let picture = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+                }
+                let middle = CGRect(x: 0, y: window.bounds.height * 0.3,
+                                    width: window.bounds.width, height: window.bounds.height * 0.3)
+                XCTAssertGreaterThan(try inkShare(of: picture, in: middle), 0.02,
+                                     "Nothing is drawn at step \(step).")
+            }
+        }
+    }
+
+    /// How much of a part of a picture is not in its commonest brightness.
+    private func inkShare(of image: UIImage, in area: CGRect) throws -> Double {
+        let part = try XCTUnwrap(image.cgImage?.cropping(to: area.applying(
+            CGAffineTransform(scaleX: image.scale, y: image.scale)
+        ).integral))
+        var counts = [Int](repeating: 0, count: 256)
+        for value in greyPixels(of: part) { counts[Int(value)] += 1 }
+        let background = counts.indices.max { counts[$0] < counts[$1] } ?? 0
+        let ink = counts.indices.filter { abs($0 - background) > 60 }
+            .reduce(0) { $0 + counts[$1] }
+        return Double(ink) / Double(part.width * part.height)
+    }
+
+    private func greyPixels(of image: CGImage) -> [UInt8] {
+        let width = image.width, height = image.height
+        var grey = [UInt8](repeating: 0, count: width * height)
+        let context = CGContext(
+            data: &grey, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        )
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return grey
+    }
+
     // MARK: Launch scroll restore
 
     /// Saves and restores the two `UserDefaults.standard` keys the reader pane
     /// persists. `ReaderPaneModel` reads `.standard` directly (it has no injectable
     /// defaults), so a test that writes them has to put them back.
     @MainActor
-    private func withPreservedPanePositionKeys(_ body: (UserDefaults, String) -> Void) {
+    private func withPreservedPanePositionKeys(
+        _ body: (UserDefaults, String) throws -> Void
+    ) rethrows {
         let standard = UserDefaults.standard
         let scrollKey = "bibleScrollPosition"
         let verseKey = Defaults.bibleVersePosition
@@ -4969,7 +5140,7 @@ final class AppStateStoresTests: XCTestCase {
                 standard.removeObject(forKey: verseKey)
             }
         }
-        body(standard, scrollKey)
+        try body(standard, scrollKey)
     }
 
     /// **An unlaid-out scroll view's zero is not a position, and persisting it

@@ -1366,8 +1366,79 @@ final class TextGlyphStore: @unchecked Sendable {
     }
 }
 
+/// How much of a tall text is drawn at once: the lines on the screen and some way
+/// above and below them.
+///
+/// **SwiftUI shows nothing at all of a `TextRenderer`'s drawing that is taller than
+/// 8,192 px**, and logs nothing. The row is blank, or still shows what it drew last:
+/// a link from John 3 to Jeremiah 51 left John's words there under the new title.
+/// MEASURED (iOS 27.3 simulators): 8,181 px were drawn and 8,250 were not on an
+/// iPhone 18 Pro (3x), 8,181 and 8,227 on an iPad Pro 11-inch (2x), with the text
+/// selectable or not. At the default size on that iPhone 9 commentary records and 79
+/// of the KJV's flowing paragraphs are taller. The limit is on what is drawn and not
+/// on the text: a band at a time, a text of 681,739 px showed the same ink as a
+/// plain `Text` at its top, in its middle and at its end.
+///
+/// A plain `Text` is no way out. It keeps a bitmap of its whole height (285 MB for
+/// one of 361,322 px in one colour, against 22 MB for twice that here), and past
+/// 2^28 px of area, which the largest text sizes reach, it shows nothing either.
+enum TextDrawingBand {
+    /// In pixels. The quarter left over is for the lines that cross the edges and
+    /// for glyphs drawn outside their lines.
+    static let tallest: CGFloat = 8192 * 3 / 4
+    /// How far the screen moves before the band follows, in pixels.
+    static let step: CGFloat = 768
+
+    static func fits(_ height: CGFloat, displayScale: CGFloat) -> Bool {
+        height * displayScale <= tallest
+    }
+
+    /// The band to draw of a text of `height`, of which `visible` is on the screen,
+    /// or its top where that is not known. In points from the top of the text.
+    static func band(ofTextHeight height: CGFloat, visible: ClosedRange<CGFloat>?,
+                     displayScale: CGFloat) -> Range<CGFloat> {
+        let tallest = Self.tallest / displayScale
+        guard height > tallest else { return 0..<tallest }
+        let step = Self.step / displayScale
+        let middle = visible.map { ($0.lowerBound + $0.upperBound) / 2 } ?? 0
+        let top = ((middle - tallest / 2) / step).rounded() * step
+        let clamped = min(max(0, top), height - tallest)
+        return clamped..<(clamped + tallest)
+    }
+}
+
+/// Draws one band of a text too tall to be drawn whole, and nothing of one that is
+/// not: `VerseTrackingTextRenderer` draws that.
+struct TextBandRenderer: TextRenderer {
+    let band: Range<CGFloat>
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        guard !TextDrawingBand.fits(layout.height,
+                                    displayScale: context.environment.displayScale)
+        else { return }
+        let top = layout.first?.typographicBounds.rect.minY ?? 0
+        for line in layout {
+            let bounds = line.typographicBounds.rect
+            if bounds.maxY - top > band.lowerBound, bounds.minY - top < band.upperBound {
+                context.draw(line)
+            }
+        }
+    }
+}
+
+private extension Text.Layout {
+    /// From the top of the first line to the foot of the last.
+    var height: CGFloat {
+        guard let first, let last else { return 0 }
+        return last.typographicBounds.rect.maxY - first.typographicBounds.rect.minY
+    }
+}
+
 /// Draws the text unchanged and records where each verse's runs were laid out, for
 /// `VerseLayoutStore.verse(at:)` to answer with an offset from the top of the text.
+///
+/// A text too tall to be drawn whole is recorded and not drawn: `drawsTallText(_:)`
+/// draws it.
 ///
 /// Internal rather than private so the unit tests can render through it.
 struct VerseTrackingTextRenderer: TextRenderer {
@@ -1409,6 +1480,9 @@ struct VerseTrackingTextRenderer: TextRenderer {
         // view, so measure each hit span from the layout's top and leading edge.
         let textOriginX = glyphStore == nil ? 0 : layout.lazy.map(\.origin.x).min() ?? 0
         let textOriginY = layout.first?.typographicBounds.rect.minY ?? 0
+        let drawsLines = TextDrawingBand.fits(
+            layout.height, displayScale: context.environment.displayScale
+        )
 
         for line in layout {
             let lineBounds = line.typographicBounds.rect
@@ -1426,10 +1500,63 @@ struct VerseTrackingTextRenderer: TextRenderer {
                 }
             }
             if glyphStore != nil { glyphLines.append(glyphLine) }
-            context.draw(line)
+            if drawsLines { context.draw(line) }
         }
         layoutStore?.replace(with: fragments)
         glyphStore?.replace(with: glyphLines)
+    }
+}
+
+private extension View {
+    /// Draws `text`, laid out as this view lays it out, over a view whose renderer
+    /// leaves it undrawn for being too tall (`TextDrawingBand`).
+    ///
+    /// **Over the row's `Text` and not in it, because a renderer is part of its
+    /// text's layout.** A band moves as the reader scrolls, and a new layout in the
+    /// scroll view's content sends the reader back to the position SwiftUI last had,
+    /// unless a finger moved it since. MEASURED (iOS 27.3) with the band given to the
+    /// row's own renderer: an animated `setContentOffset` from 384 to 884 pt was
+    /// thrown back on its way and ended at 54. An overlay's layout stays its own.
+    ///
+    /// The row's `Text` is still the only one a finger or VoiceOver finds.
+    func drawsTallText(_ text: Text, lineSpacing: CGFloat = 0) -> some View {
+        overlay(alignment: .topLeading) {
+            GeometryReader { proxy in
+                TallText(text: text, height: proxy.size.height)
+                    .lineSpacing(lineSpacing)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct TallText: View {
+    let text: Text
+    /// The row's. It is never less than its lines take, so where the row's own
+    /// renderer leaves them undrawn there is a copy here to draw them.
+    let height: CGFloat
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var band: Range<CGFloat>?
+
+    var body: some View {
+        if !TextDrawingBand.fits(height, displayScale: displayScale) {
+            text
+                .textRenderer(TextBandRenderer(band: band ?? TextDrawingBand.band(
+                    ofTextHeight: height, visible: nil, displayScale: displayScale
+                )))
+                .onGeometryChange(for: Range<CGFloat>.self) { [displayScale] proxy in
+                    TextDrawingBand.band(
+                        ofTextHeight: proxy.size.height,
+                        visible: proxy.bounds(of: .scrollView).map { $0.minY...$0.maxY },
+                        displayScale: displayScale
+                    )
+                } action: { band = $0 }
+                // Not `accessibilityHidden(true)`, which left the copy and its links in
+                // the hierarchy wherever it was put (iOS 27.3): VoiceOver would have
+                // read a tall text twice.
+                .accessibilityRepresentation { EmptyView() }
+        }
     }
 }
 
@@ -1575,11 +1702,13 @@ private struct HeadingRow: View {
     var body: some View {
         let linksWords = !heading.strongsWords.isEmpty
         let text = ChapterTextRenderer.text(for: heading, style: style, flashing: pane.flashedStrongsWord)
-        ChapterTextRenderer.wordTapText(text, linksWords: linksWords)
+        let drawn = ChapterTextRenderer.wordTapText(text, linksWords: linksWords)
+        drawn
             .textRenderer(VerseTrackingTextRenderer(layoutStore: nil, glyphStore: linksWords ? glyphs : nil))
             // A Psalm's title is tagged like its verses.
             .handlesWordTaps(in: pane, glyphs: glyphs, enabled: linksWords)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .drawsTallText(drawn)
             .padding(.top, style.fontSize * 0.7)
             .padding(.bottom, style.fontSize * 0.3)
             .accessibilityAddTraits(.isHeader)
@@ -1617,8 +1746,9 @@ private struct ChapterRunsText: View {
     @State private var glyphs = TextGlyphStore()
 
     var body: some View {
+        let lineSpacing = style.fontSize * (style.lineSpacingMultiple - 1)
         text
-            .lineSpacing(style.fontSize * (style.lineSpacingMultiple - 1))
+            .lineSpacing(lineSpacing)
             .textRenderer(
                 VerseTrackingTextRenderer(layoutStore: verseLayoutStore,
                                           glyphStore: linksWords ? glyphs : nil)
@@ -1626,6 +1756,7 @@ private struct ChapterRunsText: View {
             .textSelection(.enabled)
             .handlesWordTaps(in: pane, glyphs: glyphs, enabled: linksWords)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .drawsTallText(text, lineSpacing: lineSpacing)
             .routesChapterLinks(to: pane)
             .id(linksWords)
     }
