@@ -4,6 +4,9 @@ Robinson · Version 2.0
 
 This copy of Robinson’s Morphological Analysis Codes was converted from the CrossWire SWORD module into the app’s compressed SQLite content store and rendered as native text. The converted content remains under Creative Commons Attribution-ShareAlike 3.0 Unported. This format conversion is a change to the original module’s packaging. No endorsement by the original authors is implied.
 
+Changes made for this app
+The 151 entries that only point to another code show that code’s entry. Capital letters inside words were removed (“passive depOnent”), and misspellings corrected. The label “TVM equivalent” reads “Also numbered”. Three scrambled words in the entry N-OI-IRR, which spell “CrossWire Bible Society”, were left out. The Dictionary’s lists and search use a one-line description of each code, made from these entries and from STEPBible’s descriptions of the same codes.
+
 Original module notices are preserved below; historical contact details and source addresses are reproduced as supplied.
 
 Produced in accordance with the key at http://www.byztxt.com/download/PARSINGS.TXT, on the basis of numerous Greek texts, and with significant editorial and corrective emendation.

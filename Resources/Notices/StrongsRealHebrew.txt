@@ -4,6 +4,9 @@ StrongsRealHebrew · Version 1.090107
 
 The original CrossWire SWORD module was converted into the app’s bundled content store. The content retains the permissions and notices below.
 
+Changes made for this app
+The commas are restored in 6,473 entries, which had braces around the word before each one, and in the places where a 6 stood for one. The letter ś is restored in 302 transliterations, which had the Greek letter ώ in its place. The Dictionary shows each word, its transliteration and its pronunciation above the definition, and puts back a misplaced letter in entry 6220. The lists, the search and the counts of how the King James Version translates a word were made from these entries, CrossWire’s King James module and STEPBible’s data.
+
 Original module notices are preserved below; historical contact details and source addresses are reproduced as supplied.
 
 Jens Grebner's Strong's Hebrew. See http://www.walljm.com/misc/heb_strongs.zip.

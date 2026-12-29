@@ -4,6 +4,8 @@ Translators Amalgamated Hebrew Old Testament (TAHOT), Translators Amalgamated Gr
 
 The interlinear reading mode uses data created by STEPBible.org, based on work at Tyndale House, Cambridge. It supplies the Hebrew, Aramaic and Greek words, their transliterations, their English glosses, their Strong’s numbers and their parsing.
 
+The Dictionary uses the same data to find a word by its transliterated forms, to count the verses that have it, to choose and order the short meanings of some words, and to describe the grammar codes in plain English.
+
 Source: https://STEPBible.github.io/STEPBible-Data
 Files: https://github.com/STEPBible/STEPBible-Data
 
@@ -12,7 +14,7 @@ Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 Full license text: https://creativecommons.org/licenses/by/4.0/legalcode
 
-This license covers the interlinear data only. The data is supplied as is, without warranty. No endorsement by STEPBible.org or Tyndale House is implied.
+This license covers the data named above only. The data is supplied as is, without warranty. No endorsement by STEPBible.org or Tyndale House is implied.
 
 Changes made for this app
 The files were converted to a compressed SQLite database holding only what the reader shows.
