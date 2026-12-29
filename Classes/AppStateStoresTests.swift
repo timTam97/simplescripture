@@ -967,138 +967,6 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(library.bookmarkChildren(in: nil).first?.name, "Study")
     }
 
-    @MainActor
-    func testLibraryModelRestoresFiltersAndSelectsDictionary() {
-        defaults.set(
-            BundledModules.strongsGreek,
-            forKey: Defaults.lastDictionary
-        )
-        var selectedModule: String?
-        let keys = [
-            BundledModules.strongsGreek: ["G0001", "G0002", "Word"],
-            BundledModules.strongsHebrew: ["H0001"],
-        ]
-        let dictionaryStore = DictionaryStore(
-            defaults: defaults,
-            moduleProvider: { selectedModule },
-            moduleLoader: {
-                selectedModule = $0
-                if let module = $0 {
-                    self.defaults.set(module, forKey: Defaults.lastDictionary)
-                }
-            },
-            moduleTypeProvider: { _ in "Lexicons / Dictionaries" },
-            keysProvider: { keys[$0] ?? [] },
-            entryProvider: { module, key in "\(module):\(key)" },
-            htmlBuilder: { body, _ in "<html>\(body)</html>" }
-        )
-        let library = LibraryModel(
-            bookmarkStore: BookmarkStore(
-                rootProvider: { PSBookmarkFolder() },
-                save: { true },
-                notificationCenter: NotificationCenter()
-            ),
-            historyStore: HistoryStore(
-                defaults: defaults,
-                cloudStore: HistoryCloudStoreStub(),
-                notificationCenter: NotificationCenter()
-            ),
-            dictionaryStore: dictionaryStore
-        )
-
-        library.reloadDictionary()
-
-        XCTAssertEqual(library.dictionaryModule, BundledModules.strongsGreek)
-        XCTAssertEqual(library.visibleDictionaryKeys.count, 3)
-
-        library.dictionaryQuery = "0002"
-        XCTAssertEqual(library.visibleDictionaryKeys, ["G0002"])
-        XCTAssertTrue(
-            library.dictionaryEntry(key: "G0002")?.html.contains(
-                "\(BundledModules.strongsGreek):G0002"
-            ) ?? false
-        )
-
-        library.selectDictionary(module: BundledModules.strongsHebrew)
-        XCTAssertEqual(library.dictionaryModule, BundledModules.strongsHebrew)
-        XCTAssertEqual(library.dictionaryQuery, "")
-        XCTAssertEqual(library.visibleDictionaryKeys, ["H0001"])
-        XCTAssertEqual(
-            defaults.string(forKey: Defaults.lastDictionary),
-            BundledModules.strongsHebrew
-        )
-    }
-
-    /// A Library dictionary entry is the entry as the reader's store returns it, not
-    /// a page built around it.
-    ///
-    /// `PSEntryDocumentBuilder` drops an entry's own key anchor only when the
-    /// anchor is the first thing in its input. Wrapped the way the WebView page was
-    /// (`<div><b>KEY</b><br /><p>…</p>` plus three `&nbsp;` paragraphs), every
-    /// Strong's entry showed its number twice under a navigation title that is
-    /// already the key, and ended in three hard spaces.
-    func testDictionaryEntryIsTheStoredEntryNotAWebViewShell() throws {
-        // The two stored shapes: Hebrew breaks straight after the key anchor, Greek
-        // carries its lemma line first.
-        let hebrew = "<a name=\"03899\"><b>3899</b></a><br /> &#1500;&#1495;&#1501;<br />"
-            + " [lechem] \\<i>lekh'-em</i>\\<br /> From"
-            + " <a href=\"sword://StrongsRealHebrew/03898\">3898</a>; <i>food</i>"
-        let greek = "<a name=\"03588\">3588</a> <b>&#8001;</b> [O(] {ho} \\<i>ho</i>\\<br/>"
-            + "including the feminine"
-        let stored = [
-            "\(BundledModules.strongsHebrew)/03899": hebrew,
-            "\(BundledModules.strongsGreek)/03588": greek,
-        ]
-        let store = DictionaryStore(
-            defaults: defaults,
-            moduleProvider: { nil },
-            moduleLoader: { _ in },
-            moduleTypeProvider: { _ in "Lexicons / Dictionaries" },
-            keysProvider: { _ in [] },
-            entryProvider: { module, key in stored["\(module)/\(key)"] }
-        )
-
-        for (module, key, number, raw) in [
-            (BundledModules.strongsHebrew, "03899", "3899", hebrew),
-            (BundledModules.strongsGreek, "03588", "3588", greek),
-        ] {
-            let entry = store.entry(module: module, key: key)
-            XCTAssertEqual(entry.html, raw,
-                           "\(module) \(key) was not passed through as stored")
-
-            let document = PSEntryDocumentBuilder.build(html: entry.html)
-            XCTAssertEqual(document, PSEntryDocumentBuilder.build(html: raw),
-                           "\(module) \(key) renders differently from its stored entry")
-
-            let texts = document.blocks.map { $0.runs.map(\.text).joined() }
-            XCTAssertFalse(texts.contains(key),
-                           "\(module) \(key): the key is a line of the body: \(texts)")
-            XCTAssertFalse(
-                texts.contains {
-                    $0.trimmingCharacters(in: .whitespaces).hasPrefix(number)
-                },
-                "\(module) \(key): the key anchor's number renders: \(texts)"
-            )
-            XCTAssertFalse(
-                document.blocks.flatMap(\.runs).contains { $0.text == "\u{00A0}" },
-                "\(module) \(key): the entry ends in the page's padding"
-            )
-        }
-
-        // And through the production wiring, against the baked store: the Library
-        // hands the renderer what the popup hands it.
-        let key = "03899"
-        let baked = try XCTUnwrap(
-            PSContentReader.entry(module: BundledModules.strongsHebrew, key: key),
-            "StrongsRealHebrew \(key) is missing from the store"
-        )
-        XCTAssertEqual(
-            DictionaryStore(defaults: defaults)
-                .entry(module: BundledModules.strongsHebrew, key: key).html,
-            baked
-        )
-    }
-
     func testHistoryStoreUsesNaturalIDsAndPersistsRemoval() throws {
         let firstDate = Date(timeIntervalSince1970: 200)
         let secondDate = Date(timeIntervalSince1970: 100)
@@ -1726,19 +1594,21 @@ final class AppStateStoresTests: XCTestCase {
                 cloudStore: HistoryCloudStoreStub(),
                 notificationCenter: NotificationCenter()
             ),
-            dictionaryStore: DictionaryStore(
-                defaults: defaults,
-                moduleProvider: { nil },
-                moduleLoader: { _ in },
-                moduleTypeProvider: { _ in nil },
-                keysProvider: { _ in [] },
-                entryProvider: { _, _ in nil }
-            ),
             notificationCenter: NotificationCenter()
         )
+        let saved = LexiconEntryID(module: BundledModules.strongsGreek, key: "26")
+        let read = LexiconEntryID(module: BundledModules.strongsHebrew, key: "430")
+        let dictionaryStore = DictionaryStore(
+            defaults: defaults, moduleProvider: { nil }, moduleLoader: { _ in }
+        )
+        dictionaryStore.setSaved(true, saved)
+        dictionaryStore.addRecent(read)
+        let dictionary = DictionaryModel(store: dictionaryStore)
+        dictionary.reload()
         let session = AppSession(
             settings: settings,
             library: library,
+            dictionary: dictionary,
             readingStore: ReadingStateStore(defaults: defaults)
         )
         session.start()
@@ -1779,6 +1649,8 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(settings.fontSize, 20)
         XCTAssertFalse(settings.keepScreenAwake)
         XCTAssertTrue(library.history.isEmpty)
+        XCTAssertEqual(dictionary.recent, [])
+        XCTAssertEqual(dictionary.saved.map(\.id), [saved])
         XCTAssertEqual(session.reading.reference?.chapterRef, "Genesis 1")
         // The reload read the defaults; it must not have written them back.
         XCTAssertNil(defaults.object(forKey: Defaults.fontNamePreference))
@@ -3676,16 +3548,11 @@ final class AppStateStoresTests: XCTestCase {
                     cloudStore: HistoryCloudStoreStub(),
                     notificationCenter: NotificationCenter()
                 ),
-                dictionaryStore: DictionaryStore(
-                    defaults: defaults,
-                    moduleProvider: { nil },
-                    moduleLoader: { _ in },
-                    moduleTypeProvider: { _ in nil },
-                    keysProvider: { _ in [] },
-                    entryProvider: { _, _ in nil }
-                ),
                 notificationCenter: NotificationCenter()
             ),
+            dictionary: DictionaryModel(store: DictionaryStore(
+                defaults: defaults, moduleProvider: { nil }, moduleLoader: { _ in }
+            )),
             readingStore: ReadingStateStore(defaults: defaults)
         )
         var resets = 0
@@ -7774,14 +7641,6 @@ final class AppStateStoresTests: XCTestCase {
                     notificationCenter: NotificationCenter(),
                     moduleNameProvider: { _ in nil }
                 ),
-                dictionaryStore: DictionaryStore(
-                    defaults: defaults,
-                    moduleProvider: { nil },
-                    moduleLoader: { _ in },
-                    moduleTypeProvider: { _ in nil },
-                    keysProvider: { _ in [] },
-                    entryProvider: { _, _ in nil }
-                ),
                 notificationCenter: NotificationCenter()
             )
             let session = AppSession(library: library, dismissKeyboard: {})
@@ -8028,7 +7887,7 @@ final class AppStateStoresTests: XCTestCase {
             module: BundledModules.strongsHebrew, key: "01254", allowsSearch: false
         )?.entryHTML
         shown["dictionary"] = DictionaryStore(defaults: defaults)
-            .entry(module: BundledModules.strongsHebrew, key: "01254").html
+            .entryHTML(LexiconEntryID(module: BundledModules.strongsHebrew, key: "01254"))
 
         XCTAssertEqual(shown.count, 5)
         for (surface, html) in shown {
@@ -8412,6 +8271,8 @@ final class AppStateStoresTests: XCTestCase {
                                + "focus its field.")
 
             seat()
+            // Leaving the Library put it away as well.
+            dismissals = 0
             session.tabBarSelection = .read
             XCTAssertEqual(dismissals, 1,
                            "Leaving Search by the tab bar left the keyboard up.")

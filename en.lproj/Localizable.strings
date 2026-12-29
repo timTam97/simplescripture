@@ -112,8 +112,8 @@
 "PreferencesGreekAccentsTitle" = "Greek Accents";
 "PreferencesHVPTitle" = "Hebrew Vowel Points";
 "PreferencesHebrewCantillationTitle" = "Hebrew Cantillation";
-"PreferencesGreekStrongsLexiconTitle" = "Greek Strong's lexicon";
-"PreferencesHebrewStrongsLexiconTitle" = "Hebrew Strong's lexicon";
+"PreferencesGreekStrongsLexiconTitle" = "Strong's Greek";
+"PreferencesHebrewStrongsLexiconTitle" = "Strong's Hebrew";
 "PreferencesGreekMorphLexiconTitle" = "Greek Morphological lexicon";
 "PreferencesCrossReferencesTitle" = "Cross-references";
 "PreferencesFootnotesTitle" = "Footnotes";
@@ -171,7 +171,6 @@
 // new v1.3.0 strings:
 "PreferencesHeadingsTitle" = "Headings";
 "DictionarySearchPlaceholderText" = "Search Dictionary";
-"DictionaryNoneLoaded" = "No dictionary loaded";
 
 // new v1.3.2 strings:
 
@@ -225,6 +224,7 @@
 "SearchOptionsTitle" = "Search Options";
 
 "StrongsSearchFindAll" = "Find all occurrences";//used to find all occurrences of the current Strong's Number in the Bible.
+"StudyOpenInDictionary" = "Open in Dictionary"; // beside it, in the popup of a word tapped in the reader
 
 "SearchTypeSectionHeader" = "Search Type:";
 "SearchRangeSectionHeader" = "Search Range:";//eg: OT, NT, entire Bible, etc
@@ -363,3 +363,36 @@
 "WorkspaceSettings" = "Settings";
 "LaunchFailedTitle" = "SimpleScripture could not start";
 "LaunchFailedMessage" = "The bundled Bible content could not be opened. Reinstalling SimpleScripture should fix this.";
+
+// The Library's Dictionary. The first three are its lists, on a switch above them.
+"DictionaryGreek" = "Greek";
+"DictionaryHebrew" = "Hebrew";
+"DictionaryGrammar" = "Grammar";
+"DictionarySavedTab" = "Saved and Recent"; // the fourth, drawn as a star
+"DictionarySavedTitle" = "Saved";
+"DictionaryRecentTitle" = "Recent";
+"DictionaryClearRecent" = "Clear";
+"DictionaryClearSearch" = "Clear Search";
+"DictionaryRemoveRecent" = "Remove";
+"DictionarySave" = "Save";
+"DictionaryUnsave" = "Remove from Saved";
+"DictionaryCopy" = "Copy";
+"DictionaryNoSavedTitle" = "No Saved Words";
+"DictionaryNoSavedMessage" = "Swipe a word, or tap the star on its page, to keep it here.";
+"DictionaryNoWordTitle" = "No Word Selected";
+"DictionaryNoWordMessage" = "Choose a word from the list to read about it.";
+"DictionaryNoEntryTitle" = "No Entry";
+"DictionaryResultsCut" = "First %1$@ of %2$@"; // a search that found more than it lists
+"DictionaryGrammarCode" = "Greek grammar code"; // above a code such as V-PAI-3S
+
+// An entry's page. A word's uses in the KJV, then the entries that refer to it.
+"DictionaryInTheKJV" = "In the KJV";
+"DictionaryTimes" = "%@ times";
+"DictionaryTimesOne" = "Once";
+"DictionaryUsage" = "%1$@ in %2$@ verses"; // "2,606 times in 2,249 verses"
+"DictionaryUsageOneVerse" = "%@ in 1 verse"; // "Once in 1 verse"
+"DictionaryOtherTranslations" = "Other or not translated";
+"DictionaryUntagged" = "The original has this word in %@ verses. The KJV text is not tagged with it.";
+"DictionaryUndertagged" = "The original has this word in %1$@ verses. The KJV text is tagged with it in only %2$@, so these counts are incomplete.";
+"DictionaryRelated" = "Related words";
+"DictionaryShowAll" = "Show all %@";

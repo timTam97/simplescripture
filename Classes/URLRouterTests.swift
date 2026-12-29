@@ -100,7 +100,8 @@ final class URLRouterTests: XCTestCase {
         XCTAssertEqual(session.reading.commentaryModule, "MHCC")
     }
 
-    /// Leaving the Search workspace dismisses the keyboard — only leaving it, and
+    /// Leaving the Search workspace dismisses the keyboard, and so does leaving the
+    /// Library, whose Dictionary has a search field too — only leaving them, and
     /// BEFORE the selection moves.
     ///
     /// The order is the point (see `AppSession.selectedWorkspace`): dismissed
@@ -116,8 +117,8 @@ final class URLRouterTests: XCTestCase {
         )
 
         // Not between other workspaces, and not on the way INTO Search.
-        session.selectedWorkspace = .library
         session.selectedWorkspace = .settings
+        session.selectedWorkspace = .read
         session.selectedWorkspace = .search
         XCTAssertEqual(dismissedUnder, [])
 
@@ -132,13 +133,20 @@ final class URLRouterTests: XCTestCase {
         XCTAssertEqual(dismissedUnder, [.search])
         XCTAssertEqual(session.selectedWorkspace, .library)
 
+        // The Library's too, and not for a tap on the tab it is on.
+        session.selectedWorkspace = .library
+        XCTAssertEqual(dismissedUnder, [.search])
+        session.selectedWorkspace = .read
+        XCTAssertEqual(dismissedUnder, [.search, .library])
+        dismissedUnder = []
+
         // Leaving by a route — how a search result opens — takes the same path.
         session.selectedWorkspace = .search
         let route = try XCTUnwrap(try router().route(
             for: URL(string: "sword://Bible/Genesis+5:29")
         ))
         session.apply(route)
-        XCTAssertEqual(dismissedUnder, [.search, .search])
+        XCTAssertEqual(dismissedUnder, [.search])
         XCTAssertEqual(session.selectedWorkspace, .read)
     }
 

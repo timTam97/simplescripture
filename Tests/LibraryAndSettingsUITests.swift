@@ -126,7 +126,7 @@ final class LibraryAndSettingsUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(
             app.searchFields["Search Dictionary"].waitForExistence(timeout: 5)
         )
-        XCTAssertTrue(app.buttons["dictionary.module-menu"].exists)
+        XCTAssertTrue(app.segmentedControls["dictionary.tab"].exists)
 
         selectLibrarySection("Bookmarks")
         XCTAssertTrue(
@@ -208,16 +208,13 @@ final class LibraryAndSettingsUITests: SimpleScriptureUITestCase {
 
         selectWorkspace("Library")
         selectLibrarySection("Dictionary")
-        let moduleMenu = app.buttons["dictionary.module-menu"]
-        XCTAssertTrue(moduleMenu.waitForExistence(timeout: 5))
-        moduleMenu.tap()
-        let hebrew = app.buttons["Strong's Hebrew"].firstMatch
-        XCTAssertTrue(hebrew.waitForExistence(timeout: 5))
-        hebrew.tap()
-        let key = app.buttons["dictionary.key.00001"]
-        XCTAssertTrue(key.waitForExistence(timeout: 10))
-        key.tap()
-        let entryBar = app.navigationBars["00001"]
+        let lists = app.segmentedControls["dictionary.tab"]
+        XCTAssertTrue(lists.waitForExistence(timeout: 5))
+        lists.buttons["Hebrew"].tap()
+        let row = app.buttons["dictionary.row.H1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let entryBar = app.navigationBars["H1"]
         XCTAssertTrue(entryBar.waitForExistence(timeout: 5))
         // H1, "ab": "A primitive word; father…". The first clause is a line of
         // its own in the entry.

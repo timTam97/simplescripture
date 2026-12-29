@@ -1,0 +1,331 @@
+//
+//  DictionaryModelTests.swift
+//  SimpleScriptureTests
+//
+//  The Dictionary's state: what it opens on, what it keeps, what its search
+//  shows, an entry's page, and how the reader opens one.
+//
+
+import XCTest
+@testable import SimpleScripture
+
+@MainActor
+final class DictionaryModelTests: XCTestCase {
+    private var suiteName = ""
+    private var defaults: UserDefaults!
+    /// Stands in for `PSModuleController`'s choice of lexicon.
+    private var chosen: String?
+
+    private let agape = LexiconEntryID(module: BundledModules.strongsGreek, key: "26")
+    private let god = LexiconEntryID(module: BundledModules.strongsHebrew, key: "430")
+    private let verb = LexiconEntryID(module: BundledModules.morphGreek, key: "V-PAI-3S")
+
+    override func setUp() async throws {
+        suiteName = "DictionaryModelTests-\(UUID().uuidString)"
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        chosen = nil
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    private func makeStore() -> DictionaryStore {
+        DictionaryStore(
+            defaults: defaults,
+            moduleProvider: { [unowned self] in chosen },
+            moduleLoader: { [unowned self] in
+                chosen = $0
+                defaults.set($0, forKey: Defaults.lastDictionary)
+            }
+        )
+    }
+
+    private func makeModel(lexicon: PSLexiconStore? = .shared) -> DictionaryModel {
+        DictionaryModel(store: makeStore(), lexicon: lexicon, searchDelay: .zero)
+    }
+
+    private func wait(for condition: () -> Bool, _ message: String) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition(), message)
+    }
+
+    // MARK: - Lists
+
+    func testANewInstallOpensOnGreek() async throws {
+        let model = makeModel()
+        model.appear()
+        XCTAssertEqual(model.tab, .greek)
+        XCTAssertNil(chosen, "Opening the Dictionary chose a lexicon.")
+        try await wait(for: { model.currentSections != nil }, "The Greek list was not read.")
+        XCTAssertEqual(model.currentSections?.first?.name, "Alpha")
+    }
+
+    func testTheLexiconChosenIsTheOneItNextOpensOn() async throws {
+        let model = makeModel()
+        model.appear()
+        model.select(.hebrew)
+        XCTAssertEqual(defaults.string(forKey: Defaults.lastDictionary), BundledModules.strongsHebrew)
+        try await wait(for: { model.currentSections?.first?.name == "Aleph" }, "The Hebrew list was not read.")
+        // The saved words are no lexicon, and the choice stays.
+        model.select(.saved)
+        XCTAssertNil(model.currentSections)
+
+        chosen = nil
+        let next = makeModel()
+        next.appear()
+        XCTAssertEqual(next.tab, .hebrew)
+
+        chosen = nil
+        defaults.set("NoSuchLexicon", forKey: Defaults.lastDictionary)
+        let after = makeModel()
+        after.appear()
+        XCTAssertEqual(after.tab, .greek)
+    }
+
+    /// Without the database the lists and the search have numbers to go by, and
+    /// an entry's page has the entry.
+    func testWithoutTheDatabaseEntriesAreListedByNumber() async throws {
+        let model = makeModel(lexicon: nil)
+        model.appear()
+        XCTAssertEqual(model.currentSections?.count, 1)
+        XCTAssertEqual(model.currentSections?.first?.rows.count, 5_624)
+        model.query = "G26"
+        try await wait(for: { !model.isSearching }, "The search did not end.")
+        XCTAssertEqual(model.results.first?.rows.first?.id, agape)
+
+        let entry = try XCTUnwrap(model.entry(agape))
+        XCTAssertEqual(entry.lemma, "ἀγάπη")
+        XCTAssertNil(entry.detail)
+        model.setSaved(true, agape)
+        XCTAssertEqual(model.saved.map(\.id), [agape])
+    }
+
+    // MARK: - Search
+
+    func testASearchShowsTheLastQuerysResults() async throws {
+        let model = makeModel()
+        model.appear()
+        model.query = "love"
+        model.query = "elohim"
+        XCTAssertTrue(model.hasQuery)
+        XCTAssertTrue(model.isSearching)
+        XCTAssertFalse(model.showsResults, "There is nothing to show yet.")
+        try await wait(for: { !model.isSearching }, "The search did not end.")
+        XCTAssertTrue(model.showsResults)
+        XCTAssertEqual(model.results.first?.rows.first?.id, god)
+        // The next one keeps these on screen until it has its own.
+        model.query = "love"
+        XCTAssertTrue(model.showsResults)
+        XCTAssertEqual(model.resultsQuery, "elohim")
+
+        model.query = "  "
+        XCTAssertFalse(model.hasQuery)
+        XCTAssertFalse(model.isSearching)
+        XCTAssertFalse(model.showsResults)
+        XCTAssertEqual(model.results, [])
+    }
+
+    // MARK: - Saved and recent words
+
+    func testSavedAndRecentWordsAreKept() {
+        let model = makeModel()
+        model.appear()
+        model.setSaved(true, agape)
+        model.setSaved(true, god)
+        model.setSaved(true, verb)
+        model.setSaved(false, verb)
+        for id in [agape, verb, god, agape] { model.path = [id] }
+        XCTAssertTrue(model.isSaved(god))
+        XCTAssertFalse(model.isSaved(verb))
+
+        let next = makeModel()
+        next.appear()
+        XCTAssertEqual(next.saved.map(\.id), [god, agape])
+        XCTAssertEqual(next.saved.last?.headword, "ἀγάπη")
+        XCTAssertEqual(next.recent.map(\.id), [agape, god, verb])
+        XCTAssertEqual(defaults.stringArray(forKey: "dictionarySavedWords"),
+                       ["StrongsRealHebrew/00430", "StrongsRealGreek/00026"])
+
+        next.removeRecent(god)
+        XCTAssertEqual(next.recent.map(\.id), [agape, verb])
+        next.clearRecent()
+        XCTAssertEqual(next.recent, [])
+        XCTAssertEqual(next.saved.count, 2)
+    }
+
+    /// On an iPad the list is beside the page, and a row that went to the top as
+    /// it was tapped would go from under the finger.
+    func testTheRecentWordsKeepTheirOrderWhileTheyAreOnScreen() {
+        let model = makeModel()
+        model.appear()
+        for id in [agape, verb, god] { model.path = [id] }
+        model.select(.saved)
+        model.path = [agape]
+        XCTAssertEqual(model.recent.map(\.id), [god, verb, agape])
+        // A word not on the list goes on it, there being no row to move.
+        let love = LexiconEntryID(module: BundledModules.strongsGreek, key: "00025")
+        model.select(.greek)
+        model.select(.saved)
+        XCTAssertEqual(model.recent.map(\.id), [agape, god, verb])
+        model.path = [love]
+        XCTAssertEqual(model.recent.map(\.id), [love, agape, god, verb])
+    }
+
+    /// A page is read when it is opened, and not when it is gone back to, as every
+    /// return to the Library has SwiftUI say of the page that is open.
+    func testAWordIsReadWhenItsPageOpens() {
+        let model = makeModel()
+        model.appear()
+        model.path = [agape]
+        model.path.append(god)
+        XCTAssertEqual(model.recent.map(\.id), [god, agape])
+        model.path.removeLast()
+        XCTAssertEqual(model.recent.map(\.id), [god, agape])
+        model.path.append(verb)
+        // Opened from the reader over the two pages that were open.
+        model.open(god)
+        XCTAssertEqual(model.recent.map(\.id), [god, verb, agape])
+        model.removeRecent(god)
+        model.path = [god]
+        XCTAssertEqual(model.recent.map(\.id), [verb, agape], "The page was open already.")
+    }
+
+    func testOnlyTheLastWordsReadAreKept() {
+        let store = makeStore()
+        for number in 1...(DictionaryStore.recentLimit + 5) {
+            store.addRecent(LexiconEntryID(module: BundledModules.strongsGreek, key: "\(number)"))
+        }
+        XCTAssertEqual(store.recentWords().count, DictionaryStore.recentLimit)
+        XCTAssertEqual(store.recentWords().first?.reference, "G\(DictionaryStore.recentLimit + 5)")
+    }
+
+    /// Reset treats the words read as the reading history, and the words saved as
+    /// bookmarks.
+    func testAResetClearsTheWordsReadAndKeepsTheWordsSaved() {
+        let model = makeModel()
+        model.appear()
+        model.select(.hebrew)
+        model.setSaved(true, agape)
+        model.path = [god]
+
+        let coordinator = LaunchCoordinator(
+            defaults: defaults,
+            notificationCenter: NotificationCenter(),
+            moduleControllerAvailable: { true },
+            resetModuleSelections: { [unowned self] in chosen = nil }
+        )
+        XCTAssertTrue(coordinator.resetPreferences())
+        model.reload()
+
+        XCTAssertEqual(model.tab, .greek)
+        XCTAssertEqual(model.recent, [])
+        XCTAssertEqual(model.saved.map(\.id), [agape])
+    }
+
+    // MARK: - An entry's page
+
+    func testAPageTakesTheEntryApart() throws {
+        let model = makeModel()
+        let entry = try XCTUnwrap(model.entry(agape))
+        XCTAssertEqual(entry.title, "Strong's Greek")
+        XCTAssertEqual(entry.lemma, "ἀγάπη")
+        XCTAssertEqual(entry.transliteration, "agápē")
+        XCTAssertEqual(entry.note, "ag-ah'-pay")
+        XCTAssertTrue(entry.fields.isEmpty)
+        let text = entry.document.blocks.flatMap(\.runs).map(\.text).joined()
+        XCTAssertTrue(text.trimmingCharacters(in: .whitespaces).hasPrefix("from"), text)
+        XCTAssertFalse(text.contains("AGAPH"), text)
+        XCTAssertTrue(entry.copied.hasPrefix("ἀγάπη (agápē) G26\nfrom"), entry.copied)
+
+        let code = try XCTUnwrap(model.entry(verb))
+        XCTAssertNil(code.lemma)
+        XCTAssertEqual(code.fields.first, GrammarField(label: "Part of speech", value: "Verb"))
+        XCTAssertEqual(code.note, code.detail?.row.gloss)
+        XCTAssertTrue(code.copied.hasPrefix("V-PAI-3S\nPart of speech: Verb"), code.copied)
+
+        // A number that stands for a code has the code's entry, and does not say
+        // that it is also numbered as itself.
+        let number = try XCTUnwrap(model.entry(LexiconEntryID(module: BundledModules.morphGreek, key: "G5627")))
+        XCTAssertFalse(number.fields.isEmpty)
+        XCTAssertFalse(number.fields.contains { $0.value == "G5627" })
+
+        XCTAssertNil(model.entry(LexiconEntryID(module: BundledModules.strongsGreek, key: "99999")))
+        XCTAssertNil(model.entry(LexiconEntryID(module: BundledModules.bible, key: "1")))
+    }
+
+    /// The reader's popup and the page show one text, with the modules' mistakes
+    /// put right.
+    func testThePopupShowsTheRepairedGrammarEntry() throws {
+        let entry = try XCTUnwrap(PSContentReader.entry(module: BundledModules.morphGreek, key: "V-2AAI-3S"))
+        XCTAssertTrue(entry.contains("Second aorist"), entry)
+        let link = try XCTUnwrap(PSContentReader.entry(module: BundledModules.morphGreek, key: "G5627"))
+        XCTAssertFalse(link.contains("@LINK"), link)
+    }
+
+    // MARK: - From the reader
+
+    func testAnEntryOpenedFromOutsideHasItsListBehindIt() async throws {
+        let model = makeModel()
+        model.appear()
+        model.query = "love"
+        model.isSearchPresented = true
+        model.path = [agape, god]
+        model.open(god)
+        XCTAssertFalse(model.isSearchPresented)
+        XCTAssertEqual(model.query, "")
+        XCTAssertFalse(model.hasQuery)
+        XCTAssertEqual(model.tab, .hebrew)
+        XCTAssertEqual(model.path, [god])
+        XCTAssertEqual(model.scrollTarget, god)
+        model.didScrollToTarget()
+        XCTAssertNil(model.scrollTarget)
+
+        // Opened before the Dictionary has been on screen, it stays open when it is.
+        chosen = nil
+        let fresh = makeModel()
+        fresh.open(verb)
+        fresh.appear()
+        XCTAssertEqual(fresh.tab, .grammar)
+        XCTAssertEqual(fresh.path, [verb])
+
+        // Nor is the lexicon last chosen the one behind it. Greek is what a model
+        // begins on, so a Greek word chooses nothing by itself.
+        chosen = nil
+        defaults.set(BundledModules.strongsHebrew, forKey: Defaults.lastDictionary)
+        let hebrewLast = makeModel()
+        hebrewLast.open(agape)
+        hebrewLast.appear()
+        XCTAssertEqual(hebrewLast.tab, .greek)
+        XCTAssertEqual(hebrewLast.scrollTarget, agape)
+        XCTAssertEqual(defaults.string(forKey: Defaults.lastDictionary), BundledModules.strongsGreek)
+    }
+
+    func testOpenInDictionaryLeavesTheReaderForTheEntry() throws {
+        let model = makeModel()
+        let session = AppSession(dictionary: model, dismissKeyboard: {})
+        let workspace = ReadingWorkspaceModel(session: session)
+        let content = try XCTUnwrap(PSInfoPopupContent.lexiconEntry(
+            module: agape.module, key: agape.key, allowsSearch: true))
+        XCTAssertEqual(content.lexiconEntry, agape)
+        workspace.showStudyPopup(content)
+
+        workspace.openInDictionary(agape)
+
+        XCTAssertNil(workspace.studyPopup)
+        XCTAssertEqual(session.selectedWorkspace, .library)
+        XCTAssertEqual(model.path, [agape])
+        // Once: the next visit to the Library is to the section it was left on.
+        XCTAssertEqual(session.takeLibrarySectionRequest(), .dictionary)
+        XCTAssertNil(session.takeLibrarySectionRequest())
+    }
+
+    /// A popup offers the Dictionary for what the Dictionary has.
+    func testAPopupNamesItsEntryOnlyWhereThereIsOne() {
+        XCTAssertNil(PSInfoPopupContent(html: "a footnote").lexiconEntry)
+        XCTAssertNil(PSInfoPopupContent(strongsHTML: "none", rawEntry: nil, reference: "G99999",
+                                        allowsSearch: false).lexiconEntry)
+        XCTAssertEqual(PSInfoPopupContent.lexiconEntry(module: verb.module, key: verb.key,
+                                                       allowsSearch: false)?.lexiconEntry, verb)
+    }
+}

@@ -651,7 +651,8 @@ struct ReaderScreen: View {
                         word: popup.word,
                         entries: popup.entries,
                         initial: popup.initial,
-                        findAllOccurrences: reading.startStrongsSearch
+                        findAllOccurrences: reading.startStrongsSearch,
+                        openInDictionary: reading.openInDictionary
                     )
                 }
                 .sheet(item: $reading.bookmarkDraft) { draft in

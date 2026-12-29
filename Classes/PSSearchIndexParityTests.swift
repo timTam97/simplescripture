@@ -190,6 +190,14 @@ final class PSSearchIndexParityTests: XCTestCase {
             return engine.runQuery(expression, scope: scope, bookName: book, limit: limit,
                                    strongsTokens: PSSearchQuery.strongsTokens(fromUserInput: input))
         }
+        // The Dictionary's "Find all occurrences" finds as many verses as its page
+        // says there are.
+        let lexicon = try XCTUnwrap(PSLexiconStore.shared)
+        for number in ["H430", "G26", "H3605", "H2617", "G2424", "H853", "G3588", "G5547"] {
+            let id = try XCTUnwrap(LexiconEntryID(strongsReference: number))
+            XCTAssertEqual(try strongs(number, limit: 40_000).count,
+                           try XCTUnwrap(lexicon.detail(id)).foundVerses, number)
+        }
         let psalms = try strongs("H430", scope: .BookRange, book: "Psalms", limit: 1_001)
         let psalm10v4 = try XCTUnwrap(psalms.first { $0.reference == "Psalms 10:4" })
         let text = try XCTUnwrap(psalm10v4.fullText)

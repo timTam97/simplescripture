@@ -1880,7 +1880,7 @@ extension ReaderPaneModel {
                 workspace?.showStudyPopup(entries: entries)
             }
         case .morph(let type, let value):
-            present(entry: morphEntry(type: type, value: value), popup: nil)
+            workspace?.showStudyPopup(morphPopup(type: type, value: value))
         case .note(let kind, let value, let module, let passage):
             // Only `n` renders a body; `x` is unreachable for the shipped content.
             guard kind == "n" else { return }
@@ -1946,21 +1946,15 @@ extension ReaderPaneModel {
         )
     }
 
-    private func morphEntry(type: String, value: String) -> String? {
-        let module = BundledModules.morphGreek
-        var entry: String?
+    private func morphPopup(type: String, value: String) -> PSInfoPopupContent {
         if type.hasPrefix("strongMorph") {
-            entry = NSLocalizedString("MorphHebrewNotSupported", comment: "")
-        } else {
-            entry = PSContentReader.entry(module: module, key: value)
-            if entry == nil {
-                entry = NSLocalizedString(
-                    "NoMorphGreekModuleInstalled",
-                    comment: ""
-                )
-            }
+            return PSInfoPopupContent(html: NSLocalizedString("MorphHebrewNotSupported", comment: ""))
         }
-        return entry
+        let module = BundledModules.morphGreek
+        guard let entry = PSContentReader.entry(module: module, key: value) else {
+            return PSInfoPopupContent(html: NSLocalizedString("NoMorphGreekModuleInstalled", comment: ""))
+        }
+        return PSInfoPopupContent(html: entry, lexiconEntry: LexiconEntryID(module: module, key: value))
     }
 
     /// A footnote body.
@@ -2620,6 +2614,13 @@ final class ReadingWorkspaceModel {
             currentBookName: currentSearchBookName
         )
         session?.selectedWorkspace = .search
+    }
+
+    /// "Open in Dictionary" from a study popup: the popup goes, and the Library
+    /// shows the entry on its own page.
+    func openInDictionary(_ entry: LexiconEntryID) {
+        studyPopup = nil
+        session?.showInDictionary(entry)
     }
 
     /// What the edit menu's Search looks for with `selection` of `text` selected

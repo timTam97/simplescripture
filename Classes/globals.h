@@ -113,6 +113,8 @@ typedef enum {
 #define DefaultsLastBible							@"lastBible"
 #define DefaultsLastCommentary						@"lastCommentary"
 #define DefaultsLastDictionary						@"lastDictionary"
+#define DefaultsDictionarySavedWords				@"dictionarySavedWords"
+#define DefaultsDictionaryRecentWords				@"dictionaryRecentWords"
 
 #define DefaultsLastMultiListTab					@"DefaultsLastMultiListTab"
 #define DefaultsLastSearchFuzzy						@"DefaultsLastSearchFuzzy"

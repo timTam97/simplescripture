@@ -1209,7 +1209,7 @@ private struct SelectionDismissalTap: UIGestureRecognizerRepresentable {
     }
 }
 
-private extension View {
+extension View {
     /// See `ReaderTextSelection`.
     func putsSelectionAwayOnTap() -> some View {
         gesture(SelectionDismissalTap())

@@ -185,31 +185,19 @@ final class SettingsModel {
 final class LibraryModel {
     var bookmarks: [BookmarkNode]
     var history: [HistoryEntry]
-    private(set) var dictionaryModule: String?
-    private(set) var dictionaryKeys: [String] = []
-    private(set) var visibleDictionaryKeys: [String] = []
-    var dictionaryQuery = "" {
-        didSet {
-            guard dictionaryQuery != oldValue else { return }
-            filterDictionaryKeys()
-        }
-    }
 
     @ObservationIgnored private let bookmarkStore: BookmarkStore
     @ObservationIgnored private let historyStore: HistoryStore
-    @ObservationIgnored private let dictionaryStore: DictionaryStore
     @ObservationIgnored private let notificationCenter: NotificationCenter
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     init(
         bookmarkStore: BookmarkStore = BookmarkStore(),
         historyStore: HistoryStore = HistoryStore(),
-        dictionaryStore: DictionaryStore = DictionaryStore(),
         notificationCenter: NotificationCenter = .default
     ) {
         self.bookmarkStore = bookmarkStore
         self.historyStore = historyStore
-        self.dictionaryStore = dictionaryStore
         self.notificationCenter = notificationCenter
         self.bookmarks = bookmarkStore.snapshot()
         self.history = historyStore.snapshot()
@@ -332,43 +320,6 @@ final class LibraryModel {
     func clearHistory() {
         historyStore.clear()
         reloadHistory()
-    }
-
-    func reloadDictionary() {
-        apply(dictionaryStore.snapshot())
-    }
-
-    func selectDictionary(module: String) {
-        dictionaryQuery = ""
-        apply(dictionaryStore.select(module: module))
-    }
-
-    func dictionaryEntry(key: String) -> DictionaryEntryDocument? {
-        guard let dictionaryModule else { return nil }
-        return dictionaryStore.entry(module: dictionaryModule, key: key)
-    }
-
-    func dictionaryEntry(
-        module: String,
-        key: String
-    ) -> DictionaryEntryDocument {
-        dictionaryStore.entry(module: module, key: key)
-    }
-
-    private func apply(_ snapshot: DictionarySnapshot) {
-        dictionaryModule = snapshot.module
-        dictionaryKeys = snapshot.keys
-        filterDictionaryKeys()
-    }
-
-    private func filterDictionaryKeys() {
-        guard !dictionaryQuery.isEmpty else {
-            visibleDictionaryKeys = dictionaryKeys
-            return
-        }
-        visibleDictionaryKeys = dictionaryKeys.filter {
-            $0.range(of: dictionaryQuery, options: .caseInsensitive) != nil
-        }
     }
 
     /// The `[BookmarkNode]` twin of `BookmarkStore.findObject(id:in:)`.
@@ -1431,7 +1382,13 @@ final class AppSession {
             //
             // The query, its results and the options are untouched; reselecting
             // the Search tab focuses the field again (`searchFocusRequest`).
-            if workspaceSelection == .search, newValue != .search {
+            //
+            // The Library's field gives up the keyboard too. UIKit gives it back to
+            // the field that had it when the workspace returns, and "Open in
+            // Dictionary" came back to a word's page with the keyboard rising over
+            // the list behind it (measured, iOS 27.3).
+            if workspaceSelection != newValue,
+               workspaceSelection == .search || workspaceSelection == .library {
                 dismissKeyboard()
             }
             // Entering Search hands it the reader's book, so the Book scope means
@@ -1492,6 +1449,7 @@ final class AppSession {
     @ObservationIgnored let reading: ReadingModel
     @ObservationIgnored let settings: SettingsModel
     @ObservationIgnored let library: LibraryModel
+    @ObservationIgnored let dictionary: DictionaryModel
     @ObservationIgnored let search: SearchModel
 
     /// The reading workspace, wired in once it exists. Weak because the workspace
@@ -1524,6 +1482,7 @@ final class AppSession {
         reading: ReadingModel? = nil,
         settings: SettingsModel? = nil,
         library: LibraryModel? = nil,
+        dictionary: DictionaryModel? = nil,
         search: SearchModel? = nil,
         readingStore: ReadingStateStore = ReadingStateStore(),
         dismissKeyboard: (@MainActor () -> Void)? = nil
@@ -1533,6 +1492,7 @@ final class AppSession {
         self.reading = reading ?? ReadingModel()
         self.settings = settings ?? SettingsModel()
         self.library = library ?? LibraryModel()
+        self.dictionary = dictionary ?? DictionaryModel()
         self.search = search ?? SearchModel()
         self.readingStore = readingStore
         self.dismissKeyboard = dismissKeyboard ?? {
@@ -1624,10 +1584,11 @@ final class AppSession {
         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
 
         // `bibleHistory` was removed and nothing posts `historyChanged` for it;
-        // `lastDictionary` was removed and the primary dictionary cleared; `lastRef`
-        // / `lastBible` / `lastCommentary` were removed under `reading`.
+        // `lastDictionary` and the words lately read were removed and the primary
+        // dictionary cleared; `lastRef` / `lastBible` / `lastCommentary` were
+        // removed under `reading`.
         library.reloadHistory()
-        library.reloadDictionary()
+        dictionary.reload()
         reading.apply(readingStore.snapshot())
 
         // The per-module display toggles went too, and the chrome MIRRORS their
@@ -1637,6 +1598,22 @@ final class AppSession {
         // posts — re-renders the text but does not rebuild the rows.
         readingWorkspace?.bible.refreshForModuleChange()
         readingWorkspace?.commentary.refreshForModuleChange()
+    }
+
+    /// The section the Library is to show when it next appears, over the one it
+    /// was left on and over the one Settings chose. `LibraryWorkspace` takes it.
+    private(set) var librarySectionRequest: LibrarySection?
+
+    func takeLibrarySectionRequest() -> LibrarySection? {
+        defer { librarySectionRequest = nil }
+        return librarySectionRequest
+    }
+
+    /// Shows an entry on its page in the Library's Dictionary.
+    func showInDictionary(_ entry: LexiconEntryID) {
+        dictionary.open(entry)
+        librarySectionRequest = .dictionary
+        selectedWorkspace = .library
     }
 
     /// Routes an incoming `sword://` URL, or defers it if launch is still running.

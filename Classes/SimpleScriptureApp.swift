@@ -324,8 +324,8 @@ private struct LibraryWorkspace: View {
             // here (or in an `init`, which runs inside `WorkspaceTabs.body`)
             // subscribes that body to the preference, and a Settings pick then
             // re-evaluates it underneath the picker's own menu animation.
-            switch appliedPreference == nil
-                ? session.settings.librarySection : section
+            switch session.librarySectionRequest ?? (appliedPreference == nil
+                ? session.settings.librarySection : section)
             {
             case .bookmarks:
                 BookmarksView(
@@ -350,16 +350,17 @@ private struct LibraryWorkspace: View {
                 )
             case .dictionary:
                 DictionaryView(
-                    library: session.library,
+                    dictionary: session.dictionary,
                     // Passed, never read here: a read of the font in this body
                     // would re-evaluate the whole workspace under the Settings
                     // slider. Only the open dictionary entry subscribes.
                     settings: session.settings,
-                    section: $section
+                    section: $section,
+                    findAllOccurrences: reading.startStrongsSearch
                 )
             }
         }
-        .onAppear { applyPreferenceIfChanged() }
+        .onAppear { chooseSection() }
         // A changed preference is applied when the Library is next SELECTED,
         // not when it changes. This workspace stays alive behind Settings, and
         // swapping a whole `NavigationStack` there stalls the main thread for
@@ -367,7 +368,7 @@ private struct LibraryWorkspace: View {
         // picker's value blank until the swap finishes.
         .onChange(of: session.selectedWorkspace) { _, workspace in
             guard workspace == .library else { return }
-            applyPreferenceIfChanged()
+            chooseSection()
         }
     }
 }
@@ -431,11 +432,15 @@ struct LibrarySectionPicker: View {
 }
 
 private extension LibraryWorkspace {
-    func applyPreferenceIfChanged() {
+    /// A preference that has changed since the Library was last on screen, and
+    /// over it a section something else asked for ("Open in Dictionary").
+    func chooseSection() {
         let preference = session.settings.librarySection
-        guard preference != appliedPreference else { return }
-        section = preference
-        appliedPreference = preference
+        if preference != appliedPreference {
+            section = preference
+            appliedPreference = preference
+        }
+        if let requested = session.takeLibrarySectionRequest() { section = requested }
     }
 }
 

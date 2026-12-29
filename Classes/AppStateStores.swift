@@ -500,41 +500,26 @@ final class BookmarkStore {
     }
 }
 
-struct DictionarySnapshot: Equatable {
-    let module: String?
-    let keys: [String]
-}
-
-struct DictionaryEntryDocument: Identifiable, Equatable {
-    struct ID: Hashable {
-        let module: String
-        let key: String
-    }
-
-    let module: String
-    let key: String
-    let html: String
-
-    var id: ID {
-        ID(module: module, key: key)
-    }
-}
-
+/// What the Dictionary keeps between launches — the lexicon last chosen, the words
+/// saved and the words read — and the text of an entry.
+///
+/// A word is saved as its lexicon and key, `StrongsRealGreek/00026`. The words
+/// saved are the user's own, as bookmarks are, and a Reset leaves them; the words
+/// read are a history, and it clears them (`LaunchCoordinator.resetPreferences`).
 final class DictionaryStore {
     typealias ModuleProvider = () -> String?
     typealias ModuleLoader = (String?) -> Void
-    typealias ModuleTypeProvider = (String) -> String?
     typealias KeysProvider = (String) -> [String]
     typealias EntryProvider = (String, String) -> String?
-    typealias HTMLBuilder = (String, String) -> String?
+
+    /// How many words read are kept.
+    static let recentLimit = 50
 
     private let defaults: UserDefaults
     private let moduleProvider: ModuleProvider
     private let moduleLoader: ModuleLoader
-    private let moduleTypeProvider: ModuleTypeProvider
     private let keysProvider: KeysProvider
     private let entryProvider: EntryProvider
-    private let htmlBuilder: HTMLBuilder
 
     init(
         defaults: UserDefaults = .standard,
@@ -544,83 +529,87 @@ final class DictionaryStore {
         moduleLoader: @escaping ModuleLoader = {
             PSModuleController.default()?.loadPrimaryDictionary($0)
         },
-        moduleTypeProvider: @escaping ModuleTypeProvider = {
-            PSContentStore.shared?.moduleMeta($0, key: "type")
-        },
         keysProvider: @escaping KeysProvider = {
             PSContentReader.allKeys(module: $0)
         },
         entryProvider: @escaping EntryProvider = {
             PSContentReader.entry(module: $0, key: $1)
-        },
-        // The entry's own HTML (`EntryTextView` renders it natively), so this is
-        // an identity pass. The seam exists because the tests inject through it.
-        htmlBuilder: @escaping HTMLBuilder = { body, _ in body }
+        }
     ) {
         self.defaults = defaults
         self.moduleProvider = moduleProvider
         self.moduleLoader = moduleLoader
-        self.moduleTypeProvider = moduleTypeProvider
         self.keysProvider = keysProvider
         self.entryProvider = entryProvider
-        self.htmlBuilder = htmlBuilder
     }
 
-    func snapshot() -> DictionarySnapshot {
-        var module = moduleProvider()
-        if let current = module, !BundledModules.lexicons.contains(current) {
-            module = nil
+    /// The lexicon last chosen, nil when none has been.
+    func lastModule() -> String? {
+        if let current = moduleProvider(), BundledModules.lexicons.contains(current) {
+            return current
         }
-        if module == nil {
-            let stored = defaults.string(forKey: Defaults.lastDictionary)
-            if let stored, BundledModules.lexicons.contains(stored) {
-                moduleLoader(stored)
-                module = stored
-            } else if stored != nil {
-                defaults.removeObject(forKey: Defaults.lastDictionary)
-            }
+        guard let stored = defaults.string(forKey: Defaults.lastDictionary) else { return nil }
+        guard BundledModules.lexicons.contains(stored) else {
+            defaults.removeObject(forKey: Defaults.lastDictionary)
+            return nil
         }
-        return DictionarySnapshot(
-            module: module,
-            keys: module.map(keysProvider) ?? []
-        )
+        moduleLoader(stored)
+        return stored
     }
 
-    func select(module: String) -> DictionarySnapshot {
-        guard BundledModules.lexicons.contains(module) else {
-            return snapshot()
-        }
+    func select(module: String) {
+        guard BundledModules.lexicons.contains(module) else { return }
         moduleLoader(module)
-        return DictionarySnapshot(
-            module: module,
-            keys: keysProvider(module)
-        )
     }
 
-    func entry(module: String, key: String) -> DictionaryEntryDocument {
-        let rawDescription: String
-        if moduleTypeProvider(module) == "Lexicons / Dictionaries" {
-            rawDescription = entryProvider(module, key) ?? ""
-        } else {
-            let notInstalled = String(
-                localized: "ModuleNotInstalled",
-                comment: "A referenced module is not installed."
-            )
-            rawDescription = "<span style=\"color:grey;text-align:center;"
-                + "font-style:italic;\">\(module) \(notInstalled)</span>"
-        }
-        // The entry as read, with nothing around it. `PSEntryDocumentBuilder`
-        // drops an entry's own key anchor only when the anchor is the FIRST thing
-        // in its input, so the WebView page's shell (a bold key line in front,
-        // three `&nbsp;` paragraphs behind) made every Strong's entry show its
-        // number twice and end in three hard spaces. The key needs no line of its
-        // own in the body: it is the navigation title directly above.
-        let body = rawDescription
-        return DictionaryEntryDocument(
-            module: module,
-            key: key,
-            html: htmlBuilder(body, module) ?? body
-        )
+    func keys(module: String) -> [String] {
+        keysProvider(module)
+    }
+
+    /// The entry as the reader's popup has it, with nothing around it, or nil when
+    /// its lexicon does not have it. `PSEntryDocumentBuilder` drops an entry's own
+    /// key anchor only when that is the first thing in its input.
+    func entryHTML(_ id: LexiconEntryID) -> String? {
+        guard BundledModules.lexicons.contains(id.module) else { return nil }
+        return entryProvider(id.module, id.key)
+    }
+
+    // MARK: Words
+
+    func savedWords() -> [LexiconEntryID] {
+        words(Defaults.dictionarySavedWords)
+    }
+
+    /// Saves a word, ahead of the others, or lets it go.
+    func setSaved(_ isSaved: Bool, _ id: LexiconEntryID) {
+        let others = savedWords().filter { $0 != id }
+        write(isSaved ? [id] + others : others, to: Defaults.dictionarySavedWords)
+    }
+
+    func recentWords() -> [LexiconEntryID] {
+        words(Defaults.dictionaryRecentWords)
+    }
+
+    func addRecent(_ id: LexiconEntryID) {
+        let others = recentWords().filter { $0 != id }
+        write(Array(([id] + others).prefix(Self.recentLimit)), to: Defaults.dictionaryRecentWords)
+    }
+
+    func removeRecent(_ id: LexiconEntryID) {
+        write(recentWords().filter { $0 != id }, to: Defaults.dictionaryRecentWords)
+    }
+
+    func clearRecent() {
+        defaults.removeObject(forKey: Defaults.dictionaryRecentWords)
+    }
+
+    private func words(_ key: String) -> [LexiconEntryID] {
+        (defaults.stringArray(forKey: key) ?? []).compactMap(LexiconEntryID.init(storedValue:))
+    }
+
+    private func write(_ words: [LexiconEntryID], to key: String) {
+        guard !words.isEmpty else { return defaults.removeObject(forKey: key) }
+        defaults.set(words.map(\.storedValue), forKey: key)
     }
 }
 

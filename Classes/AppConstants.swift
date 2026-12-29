@@ -21,6 +21,10 @@ enum Defaults {
     static let lastBible                   = "lastBible"               // macro DefaultsLastBible
     static let lastCommentary              = "lastCommentary"          // macro DefaultsLastCommentary
     static let lastDictionary              = "lastDictionary"          // macro DefaultsLastDictionary
+    /// The Dictionary's saved words and the words lately read, newest first:
+    /// arrays of `<module>/<key>` (`DictionaryStore`).
+    static let dictionarySavedWords        = "dictionarySavedWords"    // macro DefaultsDictionarySavedWords
+    static let dictionaryRecentWords       = "dictionaryRecentWords"   // macro DefaultsDictionaryRecentWords
 
     static let lastMultiListTab            = "DefaultsLastMultiListTab"
     static let lastSearchFuzzy             = "DefaultsLastSearchFuzzy"

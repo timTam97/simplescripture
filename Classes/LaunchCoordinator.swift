@@ -113,6 +113,9 @@ final class LaunchCoordinator {
         defaults.removeObject(forKey: Defaults.lastBible)
         defaults.removeObject(forKey: Defaults.lastCommentary)
         defaults.removeObject(forKey: Defaults.lastDictionary)
+        // The words lately read go, as the reading history does. The words saved
+        // (`dictionarySavedWords`) stay, as bookmarks do.
+        defaults.removeObject(forKey: Defaults.dictionaryRecentWords)
         defaults.removeObject(forKey: Defaults.fontNamePreference)
         defaults.removeObject(forKey: Defaults.fontSizePreference)
         defaults.removeObject(forKey: Defaults.vplPreference)
