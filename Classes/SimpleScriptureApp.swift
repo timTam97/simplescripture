@@ -316,6 +316,7 @@ struct LibraryWorkspace: View {
     let reading: ReadingWorkspaceModel
 
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.layoutDirection) private var layoutDirection
 
     /// The section on screen. Seeded from the "Default Library Tab" preference
     /// on first appearance, then owned by the section menu.
@@ -325,6 +326,9 @@ struct LibraryWorkspace: View {
     @State private var appliedPreference: LibrarySection?
     /// The bookmark folders open, each inside the one before it.
     @State private var folders: [UUID] = []
+    @State private var tabBarRow = TabBarRow()
+    /// The switch's width naming its longest section.
+    @State private var switchWidth = LibrarySectionPicker.defaultWidth
 
     var body: some View {
         // Read the preference only until it has been applied once. A read here (or
@@ -374,9 +378,11 @@ struct LibraryWorkspace: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    LibrarySectionPicker(section: $section)
+                ToolbarItem(placement: switchGoesLeading ? .topBarLeading : .principal) {
+                    LibrarySectionPicker(section: $section, widthChanged: { switchWidth = $0 })
                 }
+                // It is a title. A leading item would get a button's glass.
+                .sharedBackgroundVisibility(.hidden)
             }
             .navigationDestination(for: LibraryPage.self) { page in
                 switch page {
@@ -404,6 +410,7 @@ struct LibraryWorkspace: View {
                 }
             }
         }
+        .readsTabBarRow(into: $tabBarRow)
         // A Dictionary search ended from outside (`DictionaryModel.open(_:)`).
         .id(session.dictionary.searchesEnded)
         .onAppear {
@@ -430,6 +437,26 @@ struct LibraryWorkspace: View {
     /// few lines tall.
     private var hasTwoColumns: Bool {
         sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    /// Where the tab bar is at the top, the switch goes beside it. In the middle of
+    /// the bar it is on a row of its own under the tabs, with nothing to either side
+    /// of it but the space above the page (measured, iOS 27.3: the bar 112 pt tall,
+    /// and 54 without it).
+    ///
+    /// Only where it fits, as the reader's reference does (`ReaderReferenceFit`): the
+    /// bar would drop it. Asked of the longest section's name and with room for the
+    /// Dictionary's Back, whatever is showing. A switch that went from one row to
+    /// the other as a section is picked would leave its menu nowhere to close into.
+    private var switchGoesLeading: Bool {
+        guard sizeClass == .regular, layoutDirection == .leftToRight,
+              let firstTabMinX = tabBarRow.firstTabMinX
+        else { return false }
+        return ReaderReferenceFit.fitsLeading(
+            itemWidths: [switchWidth, ReaderReferenceFit.modeSwitchWidth],
+            firstTabMinX: firstTabMinX,
+            cornerInsets: tabBarRow.cornerInsets
+        )
     }
 
     private func openBookmark(_ reference: String) {
@@ -498,13 +525,23 @@ enum LibrarySection: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Library's section switch, for the `.principal` toolbar slot.
+/// The Library's section switch, which is also its title.
 ///
 /// A `Menu` rather than a segmented `Picker`: icon-only segments are opaque, and
 /// the menu names the active section, which also makes it discoverable by name
 /// in the accessibility hierarchy.
 struct LibrarySectionPicker: View {
+    /// What the bar's leading slot adds to the label, both sides together (measured,
+    /// iOS 27.3).
+    private static let barPadding: CGFloat = 20
+    /// The width it reports at the default text size: 130 pt, and 154 at the largest.
+    /// To start from, so that it is in the right place the first time.
+    nonisolated static let defaultWidth: CGFloat = 130
+
     @Binding var section: LibrarySection
+    /// Told the width it has in the bar's leading slot when it names the longest
+    /// section.
+    let widthChanged: (CGFloat) -> Void
 
     var body: some View {
         Menu {
@@ -516,15 +553,30 @@ struct LibrarySectionPicker: View {
             }
             .pickerStyle(.inline)
         } label: {
-            HStack(spacing: 4) {
-                Text(section.title)
-                    .font(.headline)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(.primary)
+            label(naming: section)
+                .background {
+                    ZStack {
+                        ForEach(LibrarySection.allCases) { label(naming: $0) }
+                    }
+                    .fixedSize()
+                    .hidden()
+                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
+                        // Nothing yet, before it is laid out.
+                        if width > 0 { widthChanged(width + Self.barPadding) }
+                    }
+                }
         }
         .accessibilityIdentifier("library.section")
+    }
+
+    private func label(naming section: LibrarySection) -> some View {
+        HStack(spacing: 4) {
+            Text(section.title)
+                .font(.headline)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(.primary)
     }
 }
 

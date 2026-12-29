@@ -402,26 +402,82 @@ final class DictionaryModelTests: XCTestCase {
     /// the same view when the section under it has changed. Where each section had one
     /// of its own the menu had nowhere to go, and faded over the new page. What it looks
     /// like no test can see.
+    ///
+    /// Among the tabs as well as alone: with the iPad's tab bar beside it the switch is
+    /// at the bar's leading edge, and not in its middle.
     func testTheLibraryKeepsItsSwitchFromSectionToSection() async throws {
-        let (session, window) = try showTheLibrary(makeModel())
-        defer { window.isHidden = true }
-        let bar = try await navigationBar(in: window)
-        let title = try XCTUnwrap(bar.topItem?.titleView, "The bar has no switch.")
+        for amongTabs in [false, true] {
+            let (session, window) = try showTheLibrary(makeModel(), amongTabs: amongTabs)
+            defer { window.isHidden = true }
+            let isLeading = amongTabs && UIDevice.current.userInterfaceIdiom == .pad
+            let first = try await librarySwitch(in: window, isLeading: isLeading)
 
-        // As the menu does it, but for the tap: a section chosen in Settings is shown
-        // when the Library is next selected.
-        for section in [LibrarySection.history, .dictionary, .bookmarks] {
-            let width = title.bounds.width
+            // As the menu does it, but for the tap: a section chosen in Settings is shown
+            // when the Library is next selected.
+            for section in [LibrarySection.history, .dictionary, .bookmarks] {
+                let width = first.bounds.width
+                session.settings.librarySection = section
+                session.selectedWorkspace = .settings
+                try await Task.sleep(for: .milliseconds(50))
+                session.selectedWorkspace = .library
+                // It names the section, so it changes its width with it.
+                try await wait(for: { first.window != nil && first.bounds.width != width },
+                               "The switch did not come to name \(section).")
+                let now = try await librarySwitch(in: window, isLeading: isLeading)
+                XCTAssertTrue(now === first, "\(section) came with a switch of its own.")
+            }
+        }
+    }
+
+    /// In the middle of an iPad's bar the switch is on a row of its own under the tabs,
+    /// and the page starts below an empty strip. An iPhone's bar has the one row.
+    func testTheLibrarysSwitchIsOnTheTabBarsRow() async throws {
+        let (session, window) = try showTheLibrary(makeModel(), amongTabs: true)
+        defer { window.isHidden = true }
+        for section in [LibrarySection.dictionary, .history, .bookmarks] {
             session.settings.librarySection = section
             session.selectedWorkspace = .settings
             try await Task.sleep(for: .milliseconds(50))
             session.selectedWorkspace = .library
-            // It names the section, so it changes its width with it.
-            try await wait(for: { title.bounds.width != width },
-                           "The switch did not come to name \(section).")
-            let now = try await navigationBar(in: window).topItem?.titleView
-            XCTAssertTrue(now === title, "\(section) came with a switch of its own.")
+            // Where it comes to rest: on its way there the bar has the one row.
+            try await Task.sleep(for: .milliseconds(300))
+            let bar = try await navigationBar(in: window)
+            let item = try XCTUnwrap(bar.topItem)
+            let title = try XCTUnwrap(
+                item.titleView ?? item.leadingItemGroups.first?.barButtonItems.first?.customView,
+                "\(section)'s bar has no switch.")
+            XCTAssertNotNil(title.window, "\(section)'s switch is not on screen.")
+            XCTAssertLessThan(title.convert(title.bounds, to: bar).midY, 44,
+                              "\(section)'s switch is on a second row.")
+            // An iPhone's has the search field in it.
+            guard UIDevice.current.userInterfaceIdiom == .pad else { continue }
+            XCTAssertLessThan(bar.bounds.height, 60, "\(section)'s bar has two rows.")
         }
+    }
+
+    /// The bar drops leading items that do not fit beside the tabs. The first tab's
+    /// place on each screen is `testTheReferenceGoesLeadingOnlyWhereTheBarHasRoomForIt`'s.
+    func testTheLibrarysSwitchGoesBesideTheTabsOnlyWhereItFits() {
+        let windowControls = RectangleCornerInsets(
+            topLeading: CGSize(width: 66, height: 75), topTrailing: .zero,
+            bottomLeading: .zero, bottomTrailing: .zero
+        )
+        func fits(_ width: CGFloat = LibrarySectionPicker.defaultWidth, before tab: CGFloat,
+                  _ corners: RectangleCornerInsets = RectangleCornerInsets()) -> Bool {
+            ReaderReferenceFit.fitsLeading(
+                itemWidths: [width, ReaderReferenceFit.modeSwitchWidth],
+                firstTabMinX: tab, cornerInsets: corners
+            )
+        }
+
+        // iPad Pro 11-inch and iPad mini in portrait, the first at the largest text
+        // size too.
+        XCTAssertTrue(fits(before: 264.75))
+        XCTAssertTrue(fits(154, before: 246))
+        XCTAssertTrue(fits(before: 225.75))
+        // With the window controls in the corner, landscape has room and portrait not.
+        XCTAssertTrue(fits(before: 452.75, windowControls))
+        XCTAssertFalse(fits(before: 264.75, windowControls))
     }
 
     /// An iPad's window made narrow and wide again: the page moves from beside the list
@@ -443,7 +499,9 @@ final class DictionaryModelTests: XCTestCase {
         }
     }
 
-    private func showTheLibrary(_ model: DictionaryModel) throws -> (AppSession, UIWindow) {
+    private func showTheLibrary(
+        _ model: DictionaryModel, amongTabs: Bool = false
+    ) throws -> (AppSession, UIWindow) {
         let scene = try XCTUnwrap(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let session = AppSession(
@@ -451,15 +509,34 @@ final class DictionaryModelTests: XCTestCase {
             settings: SettingsModel(store: SettingsStore(defaults: defaults)),
             dictionary: model, dismissKeyboard: {})
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: LibraryWorkspace(
-            session: session, reading: ReadingWorkspaceModel(session: session)))
+        let reading = ReadingWorkspaceModel(session: session)
+        window.rootViewController = amongTabs
+            ? UIHostingController(rootView: WorkspaceTabs(session: session, reading: reading))
+            : UIHostingController(rootView: LibraryWorkspace(session: session, reading: reading))
         window.makeKeyAndVisible()
         return (session, window)
     }
 
+    /// The view the bar has for the section switch.
+    private func librarySwitch(in window: UIWindow, isLeading: Bool) async throws -> UIView {
+        let bar = try await navigationBar(in: window)
+        func found() -> UIView? {
+            guard isLeading else { return bar.topItem?.titleView }
+            return bar.topItem?.leadingItemGroups.first?.barButtonItems.first?.customView
+        }
+        try await wait(for: { found() != nil }, "The bar has no switch.")
+        return try XCTUnwrap(found())
+    }
+
     private func navigationBar(in window: UIWindow) async throws -> UINavigationBar {
+        // A loop, not `lazy.compactMap(bar).first`: that looks in each view twice, and so
+        // twice as often at every level. Among the tabs it took seconds.
         func bar(in view: UIView) -> UINavigationBar? {
-            view as? UINavigationBar ?? view.subviews.lazy.compactMap(bar).first
+            if let bar = view as? UINavigationBar { return bar }
+            for subview in view.subviews {
+                if let found = bar(in: subview) { return found }
+            }
+            return nil
         }
         try await wait(for: { bar(in: window)?.topItem != nil }, "The Library has no bar.")
         return try XCTUnwrap(bar(in: window))
