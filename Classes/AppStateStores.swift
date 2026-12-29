@@ -609,7 +609,7 @@ final class DictionaryStore {
             rawDescription = "<span style=\"color:grey;text-align:center;"
                 + "font-style:italic;\">\(module) \(notInstalled)</span>"
         }
-        // The entry as stored, with nothing around it. `PSEntryDocumentBuilder`
+        // The entry as read, with nothing around it. `PSEntryDocumentBuilder`
         // drops an entry's own key anchor only when the anchor is the FIRST thing
         // in its input, so the WebView page's shell (a bold key line in front,
         // three `&nbsp;` paragraphs behind) made every Strong's entry show its

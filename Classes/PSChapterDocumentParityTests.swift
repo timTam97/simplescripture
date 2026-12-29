@@ -804,6 +804,121 @@ final class PSChapterDocumentParityTests: XCTestCase {
         }
     }
 
+    // MARK: - The Hebrew lexicon's commas
+
+    /// What a reader sees of an entry, a line a block.
+    private func visibleText(_ html: String) -> String {
+        PSEntryDocumentBuilder.build(html: html).blocks
+            .map { $0.runs.map(\.text).joined() }
+            .joined(separator: "\n")
+    }
+
+    /// A Hebrew entry as every surface shows it.
+    private func hebrewEntry(_ key: String) throws -> String {
+        try XCTUnwrap(
+            PSContentReader.entry(module: BundledModules.strongsHebrew, key: key),
+            "StrongsRealHebrew \(key) is missing from the store"
+        )
+    }
+
+    /// The commas StrongsRealHebrew writes as a "6", most with a line break after
+    /// it, are read as commas (issue #39).
+    func testAHebrewEntrysMangledCommaIsReadAsAComma() throws {
+        for (key, expected) in [
+            ("01254", "select, feed (as formative processes)"),
+            ("05045", "occasionally, Egypt (as south to Palestine)"),
+            ("01305", "brighten), "),
+            // The seven with no line break.
+            ("00413", "through, to"),
+            ("00519", "(-woman), maid"),
+            ("03433", "That is, of Bethlehem"),
+            ("04694", "fenced (city), "),
+            ("05955", "grapes, grapegleanings."),
+            ("07417", "That is, which pertains"),
+            // The entry's own punctuation follows this one.
+            ("01884", "of Persian origin; meaning"),
+        ] {
+            let text = visibleText(try hebrewEntry(key))
+            XCTAssertTrue(text.contains(expected), "H\(key): \(text)")
+        }
+    }
+
+    /// Every Hebrew entry is repaired and nothing else in one moves: its words,
+    /// digits, tags and cross-links are the stored ones, and the popup's header
+    /// reads the same lemma and transliteration out of it.
+    func testOnlyTheMangledCommasOfAHebrewEntryChange() throws {
+        let store = try store()
+        // A "6" straight after a letter, a closing bracket or a closing tag.
+        // "H6" is a number.
+        let six = try NSRegularExpression(pattern: "(?<=[A-GI-Za-z)]|</i>)6(?![0-9])")
+        func sixes(_ html: String) -> Int {
+            six.numberOfMatches(in: html, range: NSRange(html.startIndex..., in: html))
+        }
+        /// All of an entry but what the repair may touch.
+        func rest(_ html: String) -> String {
+            six.stringByReplacingMatches(
+                in: html, range: NSRange(html.startIndex..., in: html), withTemplate: ""
+            )
+            .replacingOccurrences(of: "<br />", with: "")
+            .filter { !", ".contains($0) }
+        }
+        func count(_ part: String, in html: String) -> Int {
+            html.components(separatedBy: part).count - 1
+        }
+
+        var mangled = 0, commas = 0, breaksLost = 0
+        var wrong: [String] = []
+        for key in store.dictKeys(module: BundledModules.strongsHebrew) {
+            let stored = try XCTUnwrap(
+                store.dictEntry(module: BundledModules.strongsHebrew, key: key)
+            )
+            let read = try hebrewEntry(key)
+            mangled += sixes(stored)
+            commas += count(",", in: read)
+            breaksLost += count("<br />", in: stored) - count("<br />", in: read)
+
+            if sixes(stored) == 0, read != stored { wrong.append("\(key): had nothing to repair") }
+            if sixes(read) != 0 { wrong.append("\(key): a 6 is left") }
+            if rest(read) != rest(stored) { wrong.append("\(key): more than commas changed") }
+
+            let before = PSEntryDocumentBuilder.build(html: stored).blocks.flatMap(\.runs)
+                .filter { $0.entryLink != nil }
+            let after = PSEntryDocumentBuilder.build(html: read).blocks.flatMap(\.runs)
+                .filter { $0.entryLink != nil }
+            if before != after { wrong.append("\(key): a cross-link changed") }
+
+            if PSInfoPopupContent.parseStrongsLexeme(fromRenderedEntry: read)
+                != PSInfoPopupContent.parseStrongsLexeme(fromRenderedEntry: stored) {
+                wrong.append("\(key): the header changed")
+            }
+            if visibleText(read).range(of: ",\\s*[,;:)\\]]|\\s,|,$",
+                                       options: .regularExpression) != nil {
+                wrong.append("\(key): a comma with nothing to part")
+            }
+        }
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count): \(wrong.prefix(10))")
+        // 124 with a line break, 7 without; and the 33 commas the module kept. The
+        // "6" in H1884 stands before a semicolon and is no comma.
+        XCTAssertEqual(mangled, 131)
+        XCTAssertEqual(breaksLost, 124)
+        XCTAssertEqual(commas, 33 + 130)
+    }
+
+    /// The repair is the Hebrew lexicon's alone. A brace in the Greek one is the
+    /// transliteration.
+    func testTheOtherLexiconsAreReadAsStored() throws {
+        let store = try store()
+        var entries = 0
+        for module in [BundledModules.strongsGreek, BundledModules.morphGreek] {
+            for key in store.dictKeys(module: module) {
+                XCTAssertEqual(PSContentReader.entry(module: module, key: key),
+                               store.dictEntry(module: module, key: key), "\(module) \(key)")
+                entries += 1
+            }
+        }
+        XCTAssertEqual(entries, 5_624 + 1_526)
+    }
+
     // MARK: - Search highlighting
 
     /// Every term in the list gets highlighted, not just the first, and a marker

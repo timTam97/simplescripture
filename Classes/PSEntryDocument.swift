@@ -341,6 +341,106 @@ enum PSEntryDocumentBuilder {
     }
 }
 
+/// Puts back the commas that StrongsRealHebrew lost.
+///
+/// The module writes some of its commas as a "6", and 124 of those 131 have a
+/// line break after them: "<i>select</i>6<br /><i>feed</i>" is Strong's "select,
+/// feed" (H1254). The entries captured from the SWORD engine show that the module
+/// itself is damaged, and the store cannot be baked again, so an entry is repaired
+/// as it is read (`PSContentReader.dictionaryEntry`). The other lexicons have
+/// their commas.
+///
+/// Checked against openscriptures' Strong's Hebrew dictionary (2026-12-29).
+enum HebrewLexiconCommas {
+
+    static func restored(in html: String) -> String {
+        // Everything looked for is ASCII, so bytes will do.
+        let source = Array(html.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(source.count)
+        /// Whether the last thing copied was a closing tag.
+        var followsClosingTag = false
+
+        /// The index after the tag that opens at `start`.
+        func tagEnd(_ start: Int) -> Int {
+            source[start...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? source.count
+        }
+
+        func isSpace(_ index: Int) -> Bool {
+            source[index] == UInt8(ascii: " ") || source[index] == UInt8(ascii: "\n")
+        }
+
+        /// A "6" straight after a letter, a closing bracket or a closing tag.
+        /// "H6" is a Strong's number.
+        func isMangledComma(_ index: Int) -> Bool {
+            guard index > 0 else { return false }
+            if index + 1 < source.count, isDigit(source[index + 1]) { return false }
+            let previous = source[index - 1]
+            return followsClosingTag
+                || previous == UInt8(ascii: ")")
+                || (isLetter(previous) && previous != UInt8(ascii: "H"))
+        }
+
+        /// Write the comma of the word that ends before `start`, and return where
+        /// to read on from.
+        func writeComma(at start: Int) -> Int {
+            var index = start
+            // What closes with the word goes ahead of its comma: "fenced (city),".
+            while index < source.count {
+                if source[index] == UInt8(ascii: ")") || source[index] == UInt8(ascii: "]") {
+                    out.append(source[index])
+                    index += 1
+                } else if source[index...].starts(with: "</".utf8) {
+                    out += source[index..<tagEnd(index)]
+                    index = tagEnd(index)
+                } else {
+                    break
+                }
+            }
+            // None where the entry ends, or before punctuation of its own.
+            var next = index
+            while next < source.count, source[next] == UInt8(ascii: "<") || isSpace(next) {
+                next = source[next] == UInt8(ascii: "<") ? tagEnd(next) : next + 1
+            }
+            guard next < source.count, !"),;".utf8.contains(source[next]) else { return index }
+            out.append(UInt8(ascii: ","))
+            if !isSpace(index) { out.append(UInt8(ascii: " ")) }
+            return index
+        }
+
+        var index = 0
+        while index < source.count {
+            switch source[index] {
+            case UInt8(ascii: "<"):
+                let end = tagEnd(index)
+                out += source[index..<end]
+                followsClosingTag = source[index...].starts(with: "</".utf8)
+                index = end
+                continue
+            case UInt8(ascii: "6") where isMangledComma(index):
+                index += 1
+                // The line break is part of the damage.
+                let lineBreak = "<br />".utf8
+                if source[index...].starts(with: lineBreak) { index += lineBreak.count }
+                index = writeComma(at: index)
+            default:
+                out.append(source[index])
+                index += 1
+            }
+            followsClosingTag = false
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func isDigit(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+    }
+
+    private static func isLetter(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte | 0x20)
+    }
+}
+
 extension InlineStyle {
     static let superscript = InlineStyle(rawValue: 1 << 5)
     static let `subscript` = InlineStyle(rawValue: 1 << 6)
