@@ -1921,7 +1921,8 @@ extension ReaderPaneModel {
 
         var entry = PSContentReader.entry(module: module, key: rawNumber)
         let hasDefinition = entry != nil
-        // The raw entry is what the popup's lemma parser reads and what it renders.
+        // The entry's own HTML is what the popup's lemma parser reads and what it
+        // renders.
         let rawEntry = hasDefinition ? entry : nil
         if entry == nil {
             entry = NSLocalizedString(
