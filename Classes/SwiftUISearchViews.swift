@@ -134,6 +134,9 @@ private struct SearchScopePicker: View {
             .accessibilityIdentifier("search.scope")
             SearchOptionsMenu(search: search)
         }
+        // The segments keep their size at every text size. The icons beside them grew
+        // past their frames, over the segments and off the edges of the screen.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(.bar)
@@ -397,7 +400,8 @@ private struct SearchResultList: View {
                                 orQuery: highlightTerms
                             ),
                             strongsMarks: result.strongsMarks,
-                            strongsHeadings: result.strongsHeadings
+                            strongsHeadings: result.strongsHeadings,
+                            originalWords: result.originalWords
                         )
                         .contentShape(Rectangle())
                     }
@@ -477,10 +481,12 @@ private struct SearchResultRowView: View {
     let text: String
     let highlightTerms: [SearchHighlightTerm]
     let strongsMarks: [Range<Int>]
-    /// A Psalm's title when a Strong's search marked a word of it. The index
-    /// has no title text, so without it a row for H4210 "A Psalm" had nothing
-    /// to mark.
+    /// A Psalm's title when a Strong's search marked a word of it, or found the
+    /// verse by an original word of it. The index has no title text, so without
+    /// it a row for H4210 "A Psalm" had nothing to mark.
     let strongsHeadings: [PSMarkedText]
+    /// What a Strong's search found the verse by, when that is not a word of it.
+    let originalWords: [FoundOriginalWord]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -506,8 +512,48 @@ private struct SearchResultRowView: View {
             )
             .font(.body)
             .foregroundStyle(.primary)
+            if !originalWords.isEmpty {
+                Text(SearchOriginalWordsText.make(originalWords))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel { _ in
+                        ForEach(Array(originalWords.enumerated()), id: \.offset) { _, word in
+                            InterlinearSpokenWord(original: word.original, gloss: word.gloss,
+                                                  script: word.script)
+                        }
+                    }
+            }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// The original words a result row was found by, each with its gloss:
+/// `כָּל־ · all; וְכָל־ · and all`.
+enum SearchOriginalWordsText {
+    static func make(_ words: [FoundOriginalWord]) -> AttributedString {
+        var line = AttributedString()
+        for word in words {
+            if !line.characters.isEmpty { line += gloss("; ") }
+            // Isolated: a Hebrew word would otherwise pull the punctuation and the
+            // figures beside it into its own direction.
+            var original = AttributedString("\u{2068}\(word.original)\u{2069}")
+            original.font = .custom(
+                word.script == .hebrew
+                    ? AppConstants.hebrewStrongsFontName
+                    : AppConstants.greekStrongsFontName,
+                size: word.script == .hebrew ? 20 : 17, relativeTo: .subheadline
+            )
+            line += original
+            let text = InterlinearText.glossPieces(word.gloss).map(\.text).joined()
+            if !text.isEmpty { line += gloss(" \u{B7} \(text)") }
+        }
+        return line
+    }
+
+    private static func gloss(_ text: String) -> AttributedString {
+        var gloss = AttributedString(text)
+        gloss.font = .subheadline
+        return gloss
     }
 }
 

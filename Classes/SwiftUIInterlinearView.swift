@@ -291,7 +291,8 @@ struct InterlinearWordsView: View {
                         pane.openInterlinearWord(word)
                     }
                     .accessibilityLabel { _ in
-                        InterlinearSpokenWord(word: word, script: metrics.script)
+                        InterlinearSpokenWord(original: word.original, gloss: word.gloss,
+                                              script: metrics.script)
                     }
                     .accessibilityValue(Text(word.parsing?.description ?? ""),
                                         isEnabled: showsParsing && word.parsing != nil)
@@ -362,15 +363,16 @@ private struct InterlinearWordCell: View {
 /// Greek is the modern language's. There is no voice for `grc`: of the 68 a
 /// simulator has, one is el-GR and one he-IL, and asking for `grc` gives none.
 struct InterlinearSpokenWord: View {
-    let word: InterlinearWord
+    let original: String
+    let gloss: String
     let script: InterlinearChapter.Script
 
     var body: some View {
-        let gloss = InterlinearText.spokenGloss(of: word)
+        let gloss = InterlinearText.spokenGloss(self.gloss)
         if !gloss.isEmpty {
             Text(verbatim: gloss)
         }
-        Text(verbatim: word.original)
+        Text(verbatim: original)
             .typesettingLanguage(.init(languageCode: script == .hebrew ? .hebrew : .greek))
     }
 }
@@ -451,8 +453,8 @@ enum InterlinearText {
     // MARK: VoiceOver
 
     /// A word's gloss for VoiceOver, which would read out brackets of either kind.
-    static func spokenGloss(of word: InterlinearWord) -> String {
-        word.gloss.filter { !"<>[]".contains($0) }
+    static func spokenGloss(_ gloss: String) -> String {
+        gloss.filter { !"<>[]".contains($0) }
     }
 
     /// The name of a verse's words as a group, and of a Psalm's title's (verse 0).

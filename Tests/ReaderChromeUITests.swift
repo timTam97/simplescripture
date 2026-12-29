@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// The Read workspace's chrome: the four workspaces, the Bible and commentary
 /// modes, the reader edge to edge under the bars, controls that stay put, and
@@ -395,7 +396,131 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         )
     }
 
+    /// A long commentary record is drawn at its start, at its end and in between
+    /// (issue #50): SwiftUI shows nothing of a drawing over 8,192 px tall
+    /// (`TextDrawingBand`), and John 3:1's is 18,974 on an iPhone 18 Pro at the
+    /// default size. The page was blank with the whole record in the hierarchy, so
+    /// this reads the screen. The larger size is the one that was blank on an iPad.
+    @MainActor
+    func testALongCommentaryRecordIsDrawnThroughout() throws {
+        let record = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Nicodemus was afraid")
+        )
+        for size in [20, 36] {
+            try assertDrawnThroughout(record, fontSize: size, start: "John 3:1",
+                                      next: "John 3:22", query: "type=commentary")
+        }
+    }
+
+    /// The same of the KJV's longest paragraph, Jeremiah 51:1-58, with Verse Per
+    /// Line off: 21,124 px on an iPhone 18 Pro at the default size.
+    @MainActor
+    func testALongFlowingParagraphIsDrawnThroughout() throws {
+        let paragraph = app.staticTexts.containing(
+            .link, identifier: "pslink://versemenu/58"
+        )
+        for size in [20, 36] {
+            try assertDrawnThroughout(paragraph, fontSize: size, start: "Jeremiah 51:1",
+                                      next: "Jeremiah 51:59", query: nil)
+        }
+    }
+
     // MARK: - Helpers
+
+    /// Opens a text at its start and then, from the row after it, at its end and
+    /// partway up, and looks for ink all over it each time. `start` and `next` are
+    /// the verses that open its row and the row after. It is in the hierarchy once:
+    /// what draws a tall text is a copy of it, which VoiceOver must not read.
+    @MainActor
+    private func assertDrawnThroughout(_ texts: XCUIElementQuery, fontSize: Int, start: String,
+                                       next: String, query: String?) throws {
+        let text = texts.firstMatch
+        app.terminate()
+        app.launchArguments += [
+            "-strongsPreference_KJV", "NO",
+            "-vplPreference_KJV", "NO",
+            "-fontSizePreference", String(fontSize),
+            // No place to restore, so the link alone decides where the reader is.
+            "-bibleScrollPosition", "0",
+            "-commentaryScrollPosition", "0",
+        ]
+        func open(_ reference: String) throws {
+            var link = URLComponents()
+            link.scheme = "sword"
+            link.host = "Bible"
+            link.path = "/\(reference)"
+            link.query = query
+            app.open(try XCTUnwrap(link.url))
+            XCTAssertTrue(text.waitForExistence(timeout: 20), "\(reference) did not open.")
+        }
+        let reader = app.descendants(matching: .any)
+            .matching(identifier: "reading.chapter-content").firstMatch
+
+        try open(start)
+        XCTAssertEqual(texts.count, 1, "The text is in the hierarchy more than once.")
+        try assertInk(allOver: text, "the start at \(fontSize) pt")
+
+        try open(next)
+        let top = reader.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 300)),
+                  withVelocity: .slow, thenHoldForDuration: 0.5)
+        try assertInk(allOver: text, "the end at \(fontSize) pt")
+
+        reader.swipeDown(velocity: .fast)
+        reader.swipeDown(velocity: .fast)
+        try assertInk(allOver: text, "the middle at \(fontSize) pt")
+    }
+
+    /// Checks that `text` is drawn wherever it is on the screen, once it is at rest:
+    /// each strip across it, a few lines tall, has ink in it.
+    @MainActor
+    private func assertInk(allOver text: XCUIElement, _ place: String) throws {
+        var frame = text.frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.5)
+            let now = text.frame
+            if now == frame { break }
+            frame = now
+        }
+        let bar = app.tabBars.firstMatch
+        let bottom = bar.exists ? bar.frame.minY : app.frame.maxY - 20
+        let top = app.navigationBars.firstMatch.frame.maxY
+        let area = frame.intersection(
+            CGRect(x: 0, y: top, width: app.frame.width, height: bottom - top)
+        )
+        XCTAssertGreaterThan(area.height, 200, "Too little of \(place) is on the screen.")
+
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        let strip: CGFloat = 200
+        for y in stride(from: area.minY, through: area.maxY - strip, by: strip / 2) {
+            let ink = try inkShare(of: image, in: CGRect(
+                x: area.minX * scale, y: y * scale,
+                width: area.width * scale, height: strip * scale
+            ))
+            XCTAssertGreaterThan(ink, 0.02, "Nothing is drawn at y \(y) of \(place).")
+        }
+    }
+
+    /// How much of a part of a picture is not in its background's colour.
+    private func inkShare(of image: CGImage, in area: CGRect) throws -> Double {
+        let part = try XCTUnwrap(image.cropping(to: area.integral))
+        let width = part.width, height = part.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        context?.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // The background is the commonest brightness, on a light page and a dark one.
+        var counts = [Int](repeating: 0, count: 256)
+        for pixel in 0..<(width * height) { counts[Int(pixels[pixel * 4 + 1])] += 1 }
+        let background = counts.indices.max { counts[$0] < counts[$1] } ?? 0
+        let ink = counts.indices.filter { abs($0 - background) > 60 }
+            .reduce(0) { $0 + counts[$1] }
+        return Double(ink) / Double(width * height)
+    }
 
     /// The ••• menu's Strong's row, whose label carries the choice.
     private var strongsDisplayRow: XCUIElement {

@@ -29,8 +29,9 @@
 //  FAILURE POLICY. The Bible reads without this file, so nothing here is fatal,
 //  unlike PSContentStore. A file that is missing, unreadable or of another
 //  schema version is logged and there is no store: the reader then offers no
-//  Interlinear row. One bad chapter is loud and nil (`PSContentStore.fail`), and
-//  is read as an ordinary chapter without its original words.
+//  Interlinear row, and a Strong's search goes by the KJV's tags alone. One bad
+//  chapter is loud and nil (`PSContentStore.fail`), and is read as an ordinary
+//  chapter without its original words. A search reports it too and goes on.
 //
 
 import Foundation
@@ -77,6 +78,28 @@ struct InterlinearChapter: Equatable {
     let script: Script
     /// In reading order, keyed by KJV verse. Verse 0 is a Psalm's title.
     let words: [Int: [InterlinearWord]]
+}
+
+/// An original word that carries a number searched for.
+struct FoundOriginalWord: Equatable {
+    let original: String
+    /// As `InterlinearWord.gloss`, brackets included.
+    let gloss: String
+    let script: InterlinearChapter.Script
+    /// Whether it is a word of a Psalm's title, which is no part of its verse's text.
+    var isInTitle = false
+}
+
+/// A verse with original words that carry a number searched for.
+struct InterlinearMatch: Equatable {
+    let bookOsis: String
+    let chapter: Int
+    /// The KJV verse. A Psalm's title is in verse 1, as in the search index.
+    let verse: Int
+    /// `Psalms 3:1`, as the search index spells it.
+    let reference: String
+    /// In reading order, every one: the same word twice is here twice.
+    let words: [FoundOriginalWord]
 }
 
 final class PSInterlinearStore: @unchecked Sendable {
@@ -164,6 +187,142 @@ final class PSInterlinearStore: @unchecked Sendable {
             }
             return read
         }
+    }
+
+    // MARK: - Searching
+
+    /// The verses of `books` that have a word with any of `numbers`, in the order
+    /// of `books`: the first `limit` of them.
+    ///
+    /// `numbers` are matched whole and as the file spells them. An H number has a
+    /// leading zero here, so ask for both its forms (`PSSearchQuery.strongsTokens`).
+    ///
+    /// The numbers are looked for in each chapter's bytes, and only a record that
+    /// has one is taken apart. So a malformed chapter is noticed only if it does
+    /// not inflate or its fault is in such a record. It is then reported, and none
+    /// of its verses are found.
+    ///
+    /// For a background thread. `queue` is held for one chapter's blob at a time,
+    /// because the reader waits on it on the main thread.
+    ///
+    /// A book's chapters are read as one range. The table has no rowid, and to find
+    /// one row by its key SQLite compares whole records, blobs and all: MEASURED
+    /// 2026-12-29 on a Mac, 50 ms to look the 1,189 chapters up one by one.
+    func verses(withAnyOf numbers: Set<String>, in books: [PSVersificationBook],
+                limit: Int = .max) -> [InterlinearMatch] {
+        guard !numbers.isEmpty, limit > 0 else { return [] }
+        var statement: OpaquePointer?
+        let isReady = queue.sync {
+            sqlite3_prepare_v2(
+                db, "SELECT chapter, raw_size, blob FROM chapters WHERE book_osis=?"
+                    + " ORDER BY chapter;", -1, &statement, nil
+            ) == SQLITE_OK
+        }
+        guard isReady, let statement else {
+            fail("chapters cannot be searched")
+            return []
+        }
+        defer { queue.sync { _ = sqlite3_finalize(statement) } }
+
+        var found: [InterlinearMatch] = []
+        for book in books {
+            queue.sync {
+                sqlite3_reset(statement)
+                sqlite3_bind_text(statement, 1, book.osisName, -1, Self.transient)
+            }
+            while let packed = queue.sync(execute: { nextChapter(statement, of: book) }) {
+                let name = "\(book.osisName) \(packed.chapter)"
+                guard let raw = PSContentStore.inflate(packed.blob, expected: packed.rawSize,
+                                                       report: reportFailures) else {
+                    fail("\(name) does not inflate to \(packed.rawSize) bytes")
+                    continue
+                }
+                for (verse, words) in matches(of: numbers, in: raw, name: name) ?? [] {
+                    found.append(InterlinearMatch(
+                        bookOsis: book.osisName, chapter: packed.chapter, verse: verse,
+                        reference: "\(book.longName) \(packed.chapter):\(verse)", words: words
+                    ))
+                    if found.count == limit { return found }
+                }
+            }
+        }
+        return found
+    }
+
+    /// The next chapter of a book's range, still packed. On `queue`.
+    private func nextChapter(
+        _ statement: OpaquePointer, of book: PSVersificationBook
+    ) -> (chapter: Int, rawSize: Int, blob: Data)? {
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            return (
+                chapter: Int(sqlite3_column_int(statement, 0)),
+                rawSize: Int(sqlite3_column_int64(statement, 1)),
+                blob: sqlite3_column_blob(statement, 2).map {
+                    Data(bytes: $0, count: Int(sqlite3_column_bytes(statement, 2)))
+                } ?? Data()
+            )
+        case SQLITE_DONE:
+            return nil
+        default:
+            fail("\(book.osisName) is unreadable: \(String(cString: sqlite3_errmsg(db)))")
+            return nil
+        }
+    }
+
+    /// The words of an inflated chapter that carry any of `numbers`, by verse, in
+    /// order. Nil, and reported, when the record of one is malformed.
+    private func matches(
+        of numbers: Set<String>, in raw: Data, name: String
+    ) -> [(verse: Int, words: [FoundOriginalWord])]? {
+        raw.withUnsafeBytes { bytes -> [(verse: Int, words: [FoundOriginalWord])]? in
+            guard let base = bytes.baseAddress else { return [] }
+            // Where the records start that have one of the numbers. A set, because a
+            // word can have two of them.
+            var starts: Set<Int> = []
+            for needle in numbers.map({ Array($0.utf8) }) where !needle.isEmpty {
+                var from = 0
+                while let hit = memmem(base + from, bytes.count - from, needle, needle.count) {
+                    let at = base.distance(to: UnsafeRawPointer(hit))
+                    from = at + needle.count
+                    // The whole number, and not the start of a longer one: a field
+                    // is numbers and spaces, and never the first or last.
+                    guard at > 0, from < bytes.count,
+                          bytes[at - 1] == 0x1F || bytes[at - 1] == 0x20,
+                          bytes[from] == 0x1F || bytes[from] == 0x20 else { continue }
+                    starts.insert((bytes[..<at].lastIndex(of: 0x1E) ?? -1) + 1)
+                }
+            }
+
+            var verses: [Int: [FoundOriginalWord]] = [:]
+            for start in starts.sorted() {
+                let end = bytes[start...].firstIndex(of: 0x1E) ?? bytes.count
+                let fields = bytes[start..<end]
+                    .split(separator: 0x1F, omittingEmptySubsequences: false)
+                guard fields.count == 7,
+                      let verse = String(bytes: fields[0], encoding: .utf8).flatMap(Int.init),
+                      verse >= 0,
+                      let original = String(bytes: fields[1], encoding: .utf8), !original.isEmpty,
+                      let gloss = String(bytes: fields[3], encoding: .utf8) else {
+                    fail("\(name): the word at byte \(start) is not a verse and six fields")
+                    return nil
+                }
+                // In the numbers, and not in a gloss that happens to read like one.
+                guard fields[4].split(separator: 0x20)
+                    .contains(where: { numbers.contains(String(decoding: $0, as: UTF8.self)) })
+                else { continue }
+                verses[max(1, verse), default: []].append(FoundOriginalWord(
+                    original: original, gloss: gloss,
+                    script: Self.isHebrew(original) ? .hebrew : .greek,
+                    isInTitle: verse == 0
+                ))
+            }
+            return verses.sorted { $0.key < $1.key }.map { (verse: $0.key, words: $0.value) }
+        }
+    }
+
+    private static func isHebrew(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x0590...0x05FF).contains($0.value) }
     }
 
     // MARK: - Reading
@@ -271,7 +430,6 @@ final class PSInterlinearStore: @unchecked Sendable {
             ))
         }
         // A chapter is in one script or the other, whichever its words are in.
-        let isHebrew = joined.unicodeScalars.contains { (0x0590...0x05FF).contains($0.value) }
-        return InterlinearChapter(script: isHebrew ? .hebrew : .greek, words: words)
+        return InterlinearChapter(script: Self.isHebrew(joined) ? .hebrew : .greek, words: words)
     }
 }
