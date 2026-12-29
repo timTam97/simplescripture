@@ -314,16 +314,6 @@ final class PSContentReader: NSObject {
                               bookName: book.longName, chapter: chapter)
     }
 
-    /// The Strong's numbers a search finds each verse of `ref`'s chapter by,
-    /// keyed and empty as `wordMaps` is. More than its word map has: a marker
-    /// that stands on no English word is here and not there.
-    func lemmas(module: String, ref: String) -> [Int: String] {
-        guard let store, let resolver,
-              let (book, chapter) = resolver.resolve(ref: ref) else { return [:] }
-        return store.lemmas(module: module, bookOsis: book.osisName,
-                            bookName: book.longName, chapter: chapter)
-    }
-
     /// The empty-chapter fallback, byte-identical to the engine's. The
     /// parenthesised ref is the chapter part of the key text, e.g. "Genesis 1".
     private func emptyChapterBody(bookName: String, chapter: Int) -> String {
@@ -342,9 +332,16 @@ final class PSContentReader: NSObject {
 
     /// A lexicon entry for the key the UI holds. See PSContentStore.dictEntry for
     /// the casing and zero-padding rules.
+    ///
+    /// Every surface that shows an entry reads it here, so this is where a Hebrew
+    /// one gets its commas back (`HebrewLexiconCommas`). The store returns the
+    /// bytes as baked.
     @objc(dictionaryEntryForModule:key:)
     func dictionaryEntry(module: String, key: String) -> String? {
-        store?.dictEntry(module: module, key: key)
+        guard let entry = store?.dictEntry(module: module, key: key) else { return nil }
+        return module == BundledModules.strongsHebrew
+            ? HebrewLexiconCommas.restored(in: entry)
+            : entry
     }
 
     /// Every key of a lexicon, in the module's own `.idx` order and in its **true

@@ -347,7 +347,7 @@ final class SwiftUIInterlinearViewTests: XCTestCase {
 
     /// VoiceOver reads the gloss without its brackets, which it would name.
     func testVoiceOverIsGivenNoBracketsAndANameForEachGroup() {
-        let gloss = { InterlinearText.spokenGloss(of: self.word("אֵ֥ת", gloss: $0)) }
+        let gloss = { InterlinearText.spokenGloss($0) }
         XCTAssertEqual(gloss("and <obj.>"), "and obj.")
         XCTAssertEqual(gloss("[it was] good"), "it was good")
         XCTAssertEqual(gloss(""), "")
