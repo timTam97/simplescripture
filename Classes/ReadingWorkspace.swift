@@ -506,10 +506,6 @@ final class ReaderPaneModel {
         /// asked for, nil on a chapter it has not reported on. A report of any
         /// other height has laid out rows the request may not have seen.
         var contentHeightAtRequest: CGFloat?
-        /// Whether the row is still to be asked for again once the new rows
-        /// have been laid out. Once per landing after it was first asked for,
-        /// except with the original words shown (`scrollOffsetChanged`).
-        var awaitsLayout = true
         /// Whether the row has been handed to the scroll view. Until then the
         /// position holds what was there before, which says nothing about the
         /// landing (`scrollPosition`).
@@ -1327,22 +1323,20 @@ final class ReaderPaneModel {
         // links in 30, with nothing of the pane's after the scroll. The scroll
         // view went from 4945 to 6251 to 1249 as it measured the new rows,
         // and stopped there. Asked again now, the row is one it has.
-        if var landing = verseLanding, landing.awaitsLayout,
+        //
+        // And every time the height changes after that. A lazy stack has only
+        // estimated the rows it has not laid out, and when it measures more of
+        // them it does not keep the row at the top. The scroll to the row is one
+        // thing that has it measure them. The app going to the background is
+        // another, and so is the first accessibility read of the page. MEASURED
+        // (iOS 27.3), with the row asked for a second time and never again:
+        //  * a verse picked in the commentary at the top of John 3 left Matthew
+        //    26 on its record for 47 where 57 was asked for, 6 times in 8;
+        //  * Numbers 7:60, a row per verse on an iPad, stood at the top after a
+        //    link or a launch and gave way to 24 at the first accessibility read,
+        //    in 2 runs of 9.
+        if var landing = verseLanding,
            sample.contentHeight != landing.contentHeightAtRequest {
-            // With the original words shown, every time the height changes. These
-            // rows run from about 200 pt to over 700, so a lazy stack that has
-            // laid out one screen of them is thousands of points out about the
-            // rest, and when it measures more it does not keep the row at the
-            // top. MEASURED (iOS 27.3): Genesis 1:28 restored at launch, then the
-            // first accessibility read of the page: 11942 pt of content became
-            // 15790, and the verse went 237 pt down and off its gutter.
-            //
-            // Otherwise once, and a report from before the row was first asked for
-            // is not that once: the scroll itself has the stack measure the rows it
-            // passes, and that is what moves them. MEASURED (iOS 27.3, 20 pt): a
-            // verse picked in the commentary at the top of John 3 left Matthew 26
-            // on its record for 47 where 57 was asked for, 6 times in 8.
-            landing.awaitsLayout = interlinear != nil || !landing.isRequested
             landing.contentHeightAtRequest = sample.contentHeight
             verseLanding = landing
             Task { @MainActor [weak self] in
@@ -1977,6 +1971,8 @@ final class ReaderPaneModel {
         // so tall and so unlike each other that the lazy stack loses the row when
         // it measures the rest of the chapter at the new width. So the verse is
         // landed on as a link's is, and asked for again until the reader moves.
+        // Plain rows were not seen to lose it: Numbers 7:43 on an iPad kept its
+        // place through three turns with the app left after each, 5 times in 5.
         if reanchorsOnVerse, interlinear != nil {
             let verse = max(1, currentShownVerse)
             restoreGeneration &+= 1

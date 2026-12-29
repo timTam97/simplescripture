@@ -6617,9 +6617,9 @@ final class AppStateStoresTests: XCTestCase {
     /// seed, which every `scrollTo` moves on: the position is equal to the one
     /// before only if nothing was asked of it.
     ///
-    /// Only for rows the request may not have seen: not again on a later
-    /// report, not after a finger, and not for the same chapter drawn again at
-    /// the same height.
+    /// Only for rows the request may not have seen: not on a later report of the
+    /// same height, not after a finger, and not for the same chapter drawn again
+    /// at the same height.
     ///
     /// Fails with the re-issue taken out of `scrollOffsetChanged`.
     @MainActor
@@ -6650,7 +6650,6 @@ final class AppStateStoresTests: XCTestCase {
         }
         // Reading Genesis 1 at verse 20.
         standard.set(true, forKey: vplKey)
-        // With the original words shown the row is asked for at every new height.
         standard.set(false, forKey: interlinearKey)
         standard.set("Genesis 1", forKey: Defaults.lastRef)
         standard.set("1", forKey: Defaults.bibleVersePosition)
@@ -6683,12 +6682,12 @@ final class AppStateStoresTests: XCTestCase {
                           "The first report of the new chapter's rows did not ask "
                               + "for the verse again.")
 
-        // Once: a later report of another height is the lazy rows settling.
+        // A later report of the same height is the scroll view on its way there.
         asked = bible.scrollPosition
-        bible.scrollOffsetChanged(sample(700, 6650), from: bible.scrollSurface)
+        bible.scrollOffsetChanged(sample(700, 6636), from: bible.scrollSurface)
         await hop()
         XCTAssertEqual(bible.scrollPosition, asked,
-                       "A later report of the new rows asked for the verse again.")
+                       "A later report of the same rows asked for the verse again.")
 
         // The same chapter drawn again at the same height: the request has the
         // rows the scroll view has.
@@ -6698,7 +6697,7 @@ final class AppStateStoresTests: XCTestCase {
         await hop()
         XCTAssertEqual(targetRow(of: bible), 16)
         asked = bible.scrollPosition
-        bible.scrollOffsetChanged(sample(900, 6650), from: bible.scrollSurface)
+        bible.scrollOffsetChanged(sample(900, 6636), from: bible.scrollSurface)
         await hop()
         XCTAssertEqual(bible.scrollPosition, asked,
                        "A redraw of the same rows asked for the verse again.")
@@ -6717,18 +6716,16 @@ final class AppStateStoresTests: XCTestCase {
                        "The link's verse was asked for again over a finger.")
     }
 
-    /// A report of the new rows that comes BEFORE the row is first asked for does
-    /// not stand for the one after it.
+    /// A record picked in another chapter is asked for again once the scroll to it
+    /// has had the rows measured, though the new rows reported before that scroll.
     ///
     /// A pane that has a scroll view lays the new chapter out before the hop that
     /// scrolls it. The scroll then has the lazy stack measure the rows it passes,
-    /// and that moves the row. MEASURED (iOS 27.3, iPhone, 20 pt, MHCC): with the
-    /// second request spent ahead of the first, a pick of Matthew 26:57 from the
-    /// top of John 3 rested on the record for 47, 6 times in 8.
-    ///
-    /// Fails with `awaitsLayout` cleared whether or not the row has been asked for.
+    /// and that moves the row. MEASURED (iOS 27.3, iPhone, 20 pt, MHCC): asked for
+    /// again only at the first report, a pick of Matthew 26:57 from the top of
+    /// John 3 rested on the record for 47, 6 times in 8.
     @MainActor
-    func testAReportBeforeTheRowIsAskedForDoesNotUseUpTheSecondRequest() async {
+    func testARowIsAskedForAgainWhenTheScrollToItMeasuresTheRows() async {
         await withReadingKeysPutBack { _ in
             let hop = { for _ in 0..<10 { await Task.yield() } }
             let pane = ReaderPaneModel(mode: .commentary)
@@ -6749,19 +6746,13 @@ final class AppStateStoresTests: XCTestCase {
             await hop()
             XCTAssertEqual(targetRow(of: pane), 57)
 
-            var asked = pane.scrollPosition
+            let asked = pane.scrollPosition
             report(12173, height: 14694)
             await hop()
             XCTAssertNotEqual(pane.scrollPosition, asked,
                               "The rows moved as the scroll measured them, and the "
                                   + "record was not asked for again.")
             XCTAssertEqual(targetRow(of: pane), 57)
-
-            // Once, still.
-            asked = pane.scrollPosition
-            report(12270, height: 14582)
-            await hop()
-            XCTAssertEqual(pane.scrollPosition, asked)
         }
     }
 
@@ -7021,12 +7012,16 @@ final class AppStateStoresTests: XCTestCase {
         }
     }
 
-    /// With the original words shown, a verse landing is asked for again every
-    /// time the lazy stack changes its mind about the chapter's height, until a
-    /// finger moves the reader; without them once, as
-    /// `testAVerseScrollIsAskedForAgainOnceTheNewChapterHasLaidOut` pins.
+    /// A verse landing is asked for again every time the lazy stack changes its
+    /// mind about the chapter's height, until a finger moves the reader.
+    ///
+    /// With the original words shown and without. MEASURED (iOS 27.3, iPad Pro
+    /// 11-inch): asked for again once, Numbers 7:60 with a row per verse gave way to
+    /// 24 at the first accessibility read of the page, in 2 runs of 9.
+    ///
+    /// A rotation opens a landing only with the words shown.
     @MainActor
-    func testInterlinearAsksForALandedVerseAgainWheneverTheRowsAreRemeasured() async {
+    func testALandedVerseIsAskedForAgainWheneverTheRowsAreRemeasured() async {
         let standard = UserDefaults.standard
         let keys = [Defaults.bibleVersePosition, "bibleScrollPosition"]
         let saved = keys.map { standard.object(forKey: $0) }
@@ -7066,7 +7061,8 @@ final class AppStateStoresTests: XCTestCase {
                 await hop()
                 XCTAssertEqual(targetRow(of: pane), 28)
                 // Every `scrollTo` moves the position's own seed on.
-                XCTAssertEqual(pane.scrollPosition != asked, showsWords)
+                XCTAssertNotEqual(pane.scrollPosition, asked,
+                                  "The verse was left where the rows had taken it.")
             }
 
             // A report at the same height is the scroll view on its way there.

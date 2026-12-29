@@ -367,12 +367,17 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
     ///
     /// Issue #49. The launch went to a saved offset, and the lazy stack counted
     /// the rows above it at estimated heights. MEASURED here (2026-12-29, iOS
-    /// 27.3, iPhone 18 Pro) before the fix: Numbers 7:60 opened on 54.
+    /// 27.3, iPhone 18 Pro) before the fix: Numbers 7:60 opened on 54. On an iPad
+    /// Pro 11-inch (M5) it opened on 39 in 3 runs of 9, and on 60 in the rest.
+    ///
+    /// Each look at the page is an accessibility read, and the first one has the
+    /// lazy stack measure every row. The verse has to stay at the top through
+    /// that: with its row asked for again only once, the reader went from 60 to 24
+    /// here, on the iPad, in 2 runs of 9.
     ///
     /// The verse comes by a link, so this runs on an iPad too, and it is one a
     /// tall page can still bring to the top: the chapter goes on for more than a
-    /// page after it. On an iPad Pro 11-inch (M5) it passed before the fix as
-    /// well.
+    /// page after it.
     @MainActor
     func testARelaunchOpensOnTheVerseBeingRead() throws {
         relaunchWithMarkersOff(
