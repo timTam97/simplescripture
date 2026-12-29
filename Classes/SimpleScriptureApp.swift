@@ -298,18 +298,24 @@ private struct SearchWorkspace: View {
 
 // MARK: - Library
 
-/// Dictionary, Bookmarks and History, as one workspace.
+/// Bookmarks, History and Dictionary, as one workspace.
 ///
 /// The section switch sits at `.principal`, replacing the per-section title (the
-/// shape Mail uses for its mailbox switcher). Each section keeps its own
-/// `NavigationStack` — Bookmarks needs a `path`-driven stack for folder descent
-/// and Dictionary one for entry push — so the picker is declared inside each.
+/// shape Mail uses for its mailbox switcher).
+///
+/// **One `NavigationStack` and one switch for all three.** A menu closes by
+/// shrinking back into the control it came from. With a stack to each section, and
+/// so a switch to each, a pick took that control away: the menu sagged and faded
+/// where it was, over the new page (recorded, iOS 27.3, iPhone and iPad). So a
+/// section is only what is under the bar, and the buttons it adds to it.
 ///
 /// Not a `tabViewBottomAccessory`: that declares ONE accessory for the whole
 /// `TabView`, and a per-section control there renders nothing.
-private struct LibraryWorkspace: View {
+struct LibraryWorkspace: View {
     let session: AppSession
     let reading: ReadingWorkspaceModel
+
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     /// The section on screen. Seeded from the "Default Library Tab" preference
     /// on first appearance, then owned by the section menu.
@@ -317,60 +323,151 @@ private struct LibraryWorkspace: View {
     /// The preference value `section` was last seeded from; `nil` until the
     /// workspace first appears.
     @State private var appliedPreference: LibrarySection?
+    /// The bookmark folders open, each inside the one before it.
+    @State private var folders: [UUID] = []
 
     var body: some View {
-        Group {
-            // Read the preference only until it has been applied once. A read
-            // here (or in an `init`, which runs inside `WorkspaceTabs.body`)
-            // subscribes that body to the preference, and a Settings pick then
-            // re-evaluates it underneath the picker's own menu animation.
-            switch session.librarySectionRequest ?? (appliedPreference == nil
-                ? session.settings.librarySection : section)
-            {
-            case .bookmarks:
-                BookmarksView(
-                    library: session.library,
-                    section: $section,
-                    openBookmark: { reference in
-                        reading.openLibraryReference(reference, module: nil)
-                        session.selectedWorkspace = .read
-                    }
-                )
-            case .history:
-                HistoryView(
-                    library: session.library,
-                    section: $section,
-                    openHistoryEntry: { entry in
-                        reading.openLibraryReference(
-                            entry.reference ?? "",
-                            module: entry.moduleName
+        // Read the preference only until it has been applied once. A read here (or
+        // in an `init`, which runs inside `WorkspaceTabs.body`) subscribes that
+        // body to the preference, and a Settings pick then re-evaluates it
+        // underneath the picker's own menu animation.
+        let shown = session.librarySectionRequest
+            ?? (appliedPreference == nil ? session.settings.librarySection : section)
+        let pages = pages(in: shown)
+
+        NavigationStack(path: Binding(get: { pages }, set: { open($0, in: shown) })) {
+            // Not a `Group`, which is no view of its own: the toolbar below would be
+            // each section's, and the switch another one after every pick. Pinned by
+            // `testTheLibraryKeepsItsSwitchFromSectionToSection`.
+            ZStack {
+                switch shown {
+                case .bookmarks:
+                    BookmarkFolderScreen(
+                        library: session.library,
+                        parentID: nil,
+                        // The switch is its title.
+                        title: "",
+                        openBookmark: openBookmark
+                    )
+                case .history:
+                    HistoryView(
+                        library: session.library,
+                        openHistoryEntry: { entry in
+                            reading.openLibraryReference(
+                                entry.reference ?? "",
+                                module: entry.moduleName
+                            )
+                            session.selectedWorkspace = .read
+                        }
+                    )
+                case .dictionary:
+                    DictionaryView(
+                        dictionary: session.dictionary,
+                        // Passed, never read here: a read of the font in this body
+                        // would re-evaluate the whole workspace under the Settings
+                        // slider. Only the open dictionary entry subscribes.
+                        settings: session.settings,
+                        hasTwoColumns: hasTwoColumns,
+                        findAllOccurrences: reading.startStrongsSearch
+                    )
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    LibrarySectionPicker(section: $section)
+                }
+            }
+            .navigationDestination(for: LibraryPage.self) { page in
+                switch page {
+                case .folder(let id):
+                    if let folder = session.library.bookmarkNode(id: id),
+                       case .folder = folder.kind {
+                        BookmarkFolderScreen(
+                            library: session.library,
+                            parentID: id,
+                            title: folder.name ?? "",
+                            openBookmark: openBookmark
                         )
-                        session.selectedWorkspace = .read
                     }
-                )
-            case .dictionary:
-                DictionaryView(
-                    dictionary: session.dictionary,
-                    // Passed, never read here: a read of the font in this body
-                    // would re-evaluate the whole workspace under the Settings
-                    // slider. Only the open dictionary entry subscribes.
-                    settings: session.settings,
-                    section: $section,
-                    findAllOccurrences: reading.startStrongsSearch
-                )
+                case .entry(let id):
+                    DictionaryEntryPage(
+                        id: id,
+                        dictionary: session.dictionary,
+                        settings: session.settings,
+                        findAllOccurrences: reading.startStrongsSearch
+                    )
+                    // A word opened from the reader takes the place of the one that
+                    // was open. Without an identity of its own its page would be
+                    // the old one's, scrolled as that was.
+                    .id(id)
+                }
             }
         }
-        .onAppear { chooseSection() }
+        // A Dictionary search ended from outside (`DictionaryModel.open(_:)`).
+        .id(session.dictionary.searchesEnded)
+        .onAppear {
+            chooseSection()
+            // Before the Dictionary is chosen. Read as it appeared, its list was
+            // empty for the first moments of the page.
+            session.dictionary.appear()
+        }
         // A changed preference is applied when the Library is next SELECTED,
         // not when it changes. This workspace stays alive behind Settings, and
-        // swapping a whole `NavigationStack` there stalls the main thread for
-        // the length of the Settings picker's menu dismissal, which leaves the
-        // picker's value blank until the swap finishes.
+        // swapping a whole section there stalls the main thread for the length of
+        // the Settings picker's menu dismissal, which leaves the picker's value
+        // blank until the swap finishes.
         .onChange(of: session.selectedWorkspace) { _, workspace in
             guard workspace == .library else { return }
             chooseSection()
         }
+        // Bookmarks is come back to at its top.
+        .onChange(of: shown) { folders = [] }
     }
+
+    /// An iPad with room for the Dictionary's list and an entry's page side by
+    /// side. Not by width alone: a large iPhone on its side is regular too, and is a
+    /// few lines tall.
+    private var hasTwoColumns: Bool {
+        sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    private func openBookmark(_ reference: String) {
+        reading.openLibraryReference(reference, module: nil)
+        session.selectedWorkspace = .read
+    }
+
+    /// The pages pushed over a section. The Dictionary has none in two columns: the
+    /// entry that is open is beside the list.
+    private func pages(in section: LibrarySection) -> [LibraryPage] {
+        switch section {
+        case .bookmarks: folders.map(LibraryPage.folder)
+        case .history: []
+        case .dictionary: hasTwoColumns ? [] : session.dictionary.path.map(LibraryPage.entry)
+        }
+    }
+
+    /// Takes a push or a pop. A page of another section, or of the other layout, is
+    /// one being taken down.
+    private func open(_ pages: [LibraryPage], in section: LibrarySection) {
+        switch section {
+        case .bookmarks:
+            folders = pages.compactMap { if case .folder(let id) = $0 { id } else { nil } }
+        case .history:
+            break
+        case .dictionary:
+            guard !hasTwoColumns else { return }
+            session.dictionary.path = pages.compactMap {
+                if case .entry(let id) = $0 { id } else { nil }
+            }
+        }
+    }
+}
+
+/// A page of the Library's one navigation stack.
+enum LibraryPage: Hashable {
+    case folder(UUID)
+    case entry(LexiconEntryID)
 }
 
 enum LibrarySection: String, CaseIterable, Identifiable {

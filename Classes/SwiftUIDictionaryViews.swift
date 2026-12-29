@@ -27,67 +27,42 @@ struct DictionaryView: View {
     /// Handed on to the entry's page, which is the only thing here that reads it.
     /// Holding the reference subscribes nothing.
     let settings: SettingsModel
-    /// The Library workspace's section switch, hosted in this view's own toolbar.
-    /// Each section owns its `NavigationStack`, so the picker has to be declared
-    /// inside each of them — see `LibraryWorkspace`.
-    @Binding var section: LibrarySection
+    /// The list and the page are side by side. In one column the page is pushed over
+    /// the list, by the stack this is in (`LibraryWorkspace`).
+    let hasTwoColumns: Bool
     let findAllOccurrences: (String) -> Void
-
-    @Environment(\.horizontalSizeClass) private var sizeClass
-
-    /// Not by width alone: a large iPhone on its side is regular too, and is a few
-    /// lines tall.
-    private var hasTwoColumns: Bool {
-        sizeClass == .regular && UIDevice.current.userInterfaceIdiom == .pad
-    }
 
     var body: some View {
         @Bindable var dictionary = dictionary
 
         Group {
             if hasTwoColumns {
-                NavigationStack { columns }
+                columns
             } else {
-                NavigationStack(path: $dictionary.path) {
-                    DictionaryList(dictionary: dictionary, selection: nil)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .searchable(
-                            text: $dictionary.query,
-                            isPresented: $dictionary.isSearchPresented,
-                            placement: .navigationBarDrawer(displayMode: .always),
-                            prompt: Text("DictionarySearchPlaceholderText")
-                        )
-                        .autocorrectionDisabled()
-                        .keepsTabBarWhileSearching()
-                        // A bar, not an inset: the list blurs out under it as it
-                        // does under the navigation bar. On a material of its own
-                        // it was a grey band with a hard edge.
-                        .safeAreaBar(edge: .top, spacing: 0) {
-                            // A search looks in all of them.
-                            if !dictionary.hasQuery {
-                                DictionaryTabPicker(dictionary: dictionary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 8)
-                            }
+                DictionaryList(dictionary: dictionary, selection: nil)
+                    .searchable(
+                        text: $dictionary.query,
+                        isPresented: $dictionary.isSearchPresented,
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text("DictionarySearchPlaceholderText")
+                    )
+                    .autocorrectionDisabled()
+                    .keepsTabBarWhileSearching()
+                    // A bar, not an inset: the list blurs out under it as it does
+                    // under the navigation bar. On a material of its own it was a
+                    // grey band with a hard edge.
+                    .safeAreaBar(edge: .top, spacing: 0) {
+                        // A search looks in all of them.
+                        if !dictionary.hasQuery {
+                            DictionaryTabPicker(dictionary: dictionary)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
                         }
-                        .toolbar { sectionSwitch }
-                        // A word opened from the reader takes the place of the one
-                        // that was open. Without an identity of its own its page
-                        // would be the old one's, scrolled as that was.
-                        .navigationDestination(for: LexiconEntryID.self) { page($0).id($0) }
-                }
-                .id(dictionary.searchesEnded)
+                    }
             }
         }
-        .onAppear { dictionary.appear() }
         // Each layout has a list of its own.
         .onChange(of: hasTwoColumns) { dictionary.returnToOpenRow() }
-    }
-
-    private var sectionSwitch: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            LibrarySectionPicker(section: $section)
-        }
     }
 
     // MARK: Two columns
@@ -115,8 +90,6 @@ struct DictionaryView: View {
             openPage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { sectionSwitch }
     }
 
     /// The last page opened. Its buttons are in the one bar, and so is the way
@@ -124,7 +97,8 @@ struct DictionaryView: View {
     @ViewBuilder
     private var openPage: some View {
         if let id = dictionary.path.last {
-            page(id)
+            DictionaryEntryPage(id: id, dictionary: dictionary, settings: settings,
+                                findAllOccurrences: findAllOccurrences)
                 .id(id)
                 .toolbar {
                     if dictionary.path.count > 1 {
@@ -151,11 +125,6 @@ struct DictionaryView: View {
             // another list is chosen. The page stays.
             set: { if let id = $0 { dictionary.path = [id] } }
         )
-    }
-
-    private func page(_ id: LexiconEntryID) -> some View {
-        DictionaryEntryPage(id: id, dictionary: dictionary, settings: settings,
-                            findAllOccurrences: findAllOccurrences)
     }
 }
 
@@ -460,7 +429,7 @@ private struct DictionaryRows: View {
                 // `NavigationLink(value:)`, NOT the destination-closure form: a
                 // `@ViewBuilder` destination is built when the ROW is realized,
                 // which would read and inflate an entry for every row scrolled past.
-                NavigationLink(value: row.id) {
+                NavigationLink(value: LibraryPage.entry(row.id)) {
                     LexiconRowLabel(row: row)
                 }
                 .modifier(DictionaryRowActions(row: row, dictionary: dictionary, isRecent: isRecent))
@@ -592,7 +561,7 @@ private extension LexiconRow {
 
 // MARK: - An entry's page
 
-private struct DictionaryEntryPage: View {
+struct DictionaryEntryPage: View {
     let id: LexiconEntryID
     let dictionary: DictionaryModel
     let settings: SettingsModel

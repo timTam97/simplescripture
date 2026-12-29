@@ -1,47 +1,11 @@
 import SwiftUI
 import Observation
 
-struct BookmarksView: View {
-    let library: LibraryModel
-    @Binding var section: LibrarySection
-    let openBookmark: (String) -> Void
-
-    @State private var path: [UUID] = []
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            BookmarkFolderScreen(
-                library: library,
-                parentID: nil,
-                title: String(localized: "BookmarksTitle"),
-                // Only the ROOT folder screen hosts the section switch. A pushed
-                // folder shows its own name and a back button, which is the
-                // navigation the user is actually in at that point.
-                section: $section,
-                openBookmark: openBookmark
-            )
-            .navigationDestination(for: UUID.self) { folderID in
-                if let folder = library.bookmarkNode(id: folderID),
-                   case .folder = folder.kind {
-                    BookmarkFolderScreen(
-                        library: library,
-                        parentID: folderID,
-                        title: folder.name ?? "",
-                        section: nil,
-                        openBookmark: openBookmark
-                    )
-                }
-            }
-        }
-    }
-}
-
-private struct BookmarkFolderScreen: View {
+/// The bookmarks of a folder, or of none: the Library's Bookmarks section.
+struct BookmarkFolderScreen: View {
     let library: LibraryModel
     let parentID: UUID?
     let title: String
-    /// Non-nil only on the root screen; a pushed folder shows its own title.
-    let section: Binding<LibrarySection>?
     let openBookmark: (String) -> Void
 
     @State private var renameTarget: BookmarkNode? = nil
@@ -123,14 +87,9 @@ private struct BookmarkFolderScreen: View {
                 before: destinationID
             )
         }
-        .navigationTitle(section == nil ? title : "")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let section {
-                ToolbarItem(placement: .principal) {
-                    LibrarySectionPicker(section: section)
-                }
-            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     folderDraft = BookmarkFolderDraft(
@@ -191,7 +150,7 @@ private struct BookmarkItemAction: View {
         VStack(spacing: 0) {
             switch node.kind {
             case .folder:
-                NavigationLink(value: node.id) {
+                NavigationLink(value: LibraryPage.folder(node.id)) {
                     BookmarkRow(node: node)
                 }
             case .bookmark:
@@ -441,82 +400,75 @@ private struct BookmarkColorChoice: Identifiable {
 
 struct HistoryView: View {
     let library: LibraryModel
-    @Binding var section: LibrarySection
     let openHistoryEntry: (HistoryEntry) -> Void
 
     @State private var deleteTarget: HistoryEntry? = nil
     @State private var confirmingClear = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if library.history.isEmpty {
-                    ContentUnavailableView(
-                        "HistoryTitle",
-                        systemImage: "clock.arrow.circlepath"
-                    )
-                    .listRowBackground(Color.clear)
+        List {
+            if library.history.isEmpty {
+                ContentUnavailableView(
+                    "HistoryTitle",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .listRowBackground(Color.clear)
+            }
+            ForEach(library.history) { entry in
+                Button {
+                    openHistoryEntry(entry)
+                } label: {
+                    HistoryRow(entry: entry)
+                        .contentShape(Rectangle())
                 }
-                ForEach(library.history) { entry in
-                    Button {
-                        openHistoryEntry(entry)
+                .buttonStyle(.plain)
+                // A STABLE identifier: `hashValue` is reseeded every launch, so an
+                // out-of-process XCUITest could never compute it. Reference plus module
+                // is the row's own key and needs no change to the persisted row.
+                .accessibilityIdentifier(
+                    "history.item.\(entry.reference ?? "")"
+                        + "|\(entry.moduleName ?? "")"
+                )
+                .swipeActions(allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        deleteTarget = entry
                     } label: {
-                        HistoryRow(entry: entry)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    // A STABLE identifier: `hashValue` is reseeded every launch, so an
-                    // out-of-process XCUITest could never compute it. Reference plus module
-                    // is the row's own key and needs no change to the persisted row.
-                    .accessibilityIdentifier(
-                        "history.item.\(entry.reference ?? "")"
-                            + "|\(entry.moduleName ?? "")"
-                    )
-                    .swipeActions(allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            deleteTarget = entry
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+                        Label("Delete", systemImage: "trash")
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .swipeActionsContainer()
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // No Close button: as a workspace section there is nothing to close.
-                ToolbarItem(placement: .principal) {
-                    LibrarySectionPicker(section: $section)
+        }
+        .listStyle(.insetGrouped)
+        .swipeActionsContainer()
+        .toolbar {
+            // No Close button: as a workspace section there is nothing to close.
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    confirmingClear = true
+                } label: {
+                    Image(systemName: "trash")
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        confirmingClear = true
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .disabled(library.history.isEmpty)
-                    .accessibilityLabel(Text("HistoryClearButtonTitle"))
-                    .accessibilityIdentifier("history.clear")
-                }
+                .disabled(library.history.isEmpty)
+                .accessibilityLabel(Text("HistoryClearButtonTitle"))
+                .accessibilityIdentifier("history.clear")
             }
-            .confirmationDialog(
-                "HistoryClearConfirmationTitle",
-                isPresented: $confirmingClear
-            ) {
-                Button("HistoryClearButtonTitle", role: .destructive) {
-                    library.clearHistory()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("HistoryClearConfirmationMessage")
+        }
+        .confirmationDialog(
+            "HistoryClearConfirmationTitle",
+            isPresented: $confirmingClear
+        ) {
+            Button("HistoryClearButtonTitle", role: .destructive) {
+                library.clearHistory()
             }
-            .confirmationDialog("Delete", item: $deleteTarget) { entry in
-                Button("Delete", role: .destructive) {
-                    library.removeHistory(id: entry.id)
-                }
-                Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("HistoryClearConfirmationMessage")
+        }
+        .confirmationDialog("Delete", item: $deleteTarget) { entry in
+            Button("Delete", role: .destructive) {
+                library.removeHistory(id: entry.id)
             }
+            Button("Cancel", role: .cancel) {}
         }
     }
 }

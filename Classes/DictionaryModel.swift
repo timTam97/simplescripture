@@ -43,7 +43,7 @@ enum DictionaryTab: String, CaseIterable, Identifiable {
 @Observable
 final class DictionaryModel {
     private(set) var tab: DictionaryTab = .greek
-    /// The lexicons' lists, read as the Dictionary first appears. They never change.
+    /// The lexicons' lists, read as the Library first appears. They never change.
     private(set) var sections: [String: [LexiconSection]] = [:]
 
     /// The entries open, the first chosen in a list and each of the others from a
@@ -113,7 +113,7 @@ final class DictionaryModel {
         self.searchDelay = searchDelay
     }
 
-    /// Reads what was saved, the first time the Dictionary appears. Everything
+    /// Reads what was saved, the first time the Library appears. Everything
     /// after that comes through this model.
     func appear() {
         guard !hasAppeared else { return }

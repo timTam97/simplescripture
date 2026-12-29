@@ -362,10 +362,15 @@ final class DictionaryModelTests: XCTestCase {
         let scene = try XCTUnwrap(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let model = makeModel()
+        // The Library has done this, and has the navigation stack.
+        model.appear()
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: DictionaryView(
-            dictionary: model, settings: SettingsModel(), section: .constant(.dictionary),
-            findAllOccurrences: { _ in }))
+        window.rootViewController = UIHostingController(rootView: NavigationStack {
+            DictionaryView(
+                dictionary: model, settings: SettingsModel(),
+                hasTwoColumns: UIDevice.current.userInterfaceIdiom == .pad,
+                findAllOccurrences: { _ in })
+        })
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(for: .seconds(1))
@@ -391,5 +396,72 @@ final class DictionaryModelTests: XCTestCase {
                           "Greek took the main thread \(long) ms, the ★ list \(short) ms.")
         XCTAssertLessThan(saving, short,
                           "Saving a word in Greek took \(saving) ms, showing the ★ list \(short) ms.")
+    }
+
+    /// The switch's menu closes into the title it came from, so the title has to be
+    /// the same view when the section under it has changed. Where each section had one
+    /// of its own the menu had nowhere to go, and faded over the new page. What it looks
+    /// like no test can see.
+    func testTheLibraryKeepsItsSwitchFromSectionToSection() async throws {
+        let (session, window) = try showTheLibrary(makeModel())
+        defer { window.isHidden = true }
+        let bar = try await navigationBar(in: window)
+        let title = try XCTUnwrap(bar.topItem?.titleView, "The bar has no switch.")
+
+        // As the menu does it, but for the tap: a section chosen in Settings is shown
+        // when the Library is next selected.
+        for section in [LibrarySection.history, .dictionary, .bookmarks] {
+            let width = title.bounds.width
+            session.settings.librarySection = section
+            session.selectedWorkspace = .settings
+            try await Task.sleep(for: .milliseconds(50))
+            session.selectedWorkspace = .library
+            // It names the section, so it changes its width with it.
+            try await wait(for: { title.bounds.width != width },
+                           "The switch did not come to name \(section).")
+            let now = try await navigationBar(in: window).topItem?.titleView
+            XCTAssertTrue(now === title, "\(section) came with a switch of its own.")
+        }
+    }
+
+    /// An iPad's window made narrow and wide again: the page moves from beside the list
+    /// to over it and back, in one stack. It must not be closed on the way. An iPhone
+    /// has the one layout, and nothing here to go wrong.
+    func testAnOpenPageStaysOpenWhenTheLayoutChanges() async throws {
+        let model = makeModel()
+        let (session, window) = try showTheLibrary(model)
+        defer { window.isHidden = true }
+        session.showInDictionary(agape)
+
+        for width in [UIUserInterfaceSizeClass.compact, .regular, .compact, .regular] {
+            window.traitOverrides.horizontalSizeClass = width
+            try await Task.sleep(for: .milliseconds(700))
+            XCTAssertEqual(model.path, [agape], "The page was closed at \(width.rawValue).")
+            let isPushed = width == .compact || UIDevice.current.userInterfaceIdiom != .pad
+            let items = try await navigationBar(in: window).items?.count
+            XCTAssertEqual(items, isPushed ? 2 : 1)
+        }
+    }
+
+    private func showTheLibrary(_ model: DictionaryModel) throws -> (AppSession, UIWindow) {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let session = AppSession(
+            selectedWorkspace: .library,
+            settings: SettingsModel(store: SettingsStore(defaults: defaults)),
+            dictionary: model, dismissKeyboard: {})
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: LibraryWorkspace(
+            session: session, reading: ReadingWorkspaceModel(session: session)))
+        window.makeKeyAndVisible()
+        return (session, window)
+    }
+
+    private func navigationBar(in window: UIWindow) async throws -> UINavigationBar {
+        func bar(in view: UIView) -> UINavigationBar? {
+            view as? UINavigationBar ?? view.subviews.lazy.compactMap(bar).first
+        }
+        try await wait(for: { bar(in: window)?.topItem != nil }, "The Library has no bar.")
+        return try XCTUnwrap(bar(in: window))
     }
 }
