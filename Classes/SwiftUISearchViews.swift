@@ -134,6 +134,9 @@ private struct SearchScopePicker: View {
             .accessibilityIdentifier("search.scope")
             SearchOptionsMenu(search: search)
         }
+        // The segments keep their size at every text size. The icons beside them grew
+        // past their frames, over the segments and off the edges of the screen.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(.bar)
