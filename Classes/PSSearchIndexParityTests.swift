@@ -221,6 +221,119 @@ final class PSSearchIndexParityTests: XCTestCase {
         XCTAssertEqual(god.filter { $0.strongsMarks.isEmpty && $0.strongsHeadings.isEmpty }
                         .map(\.reference), [],
                        "a row of H430's that is not marked")
+
+        // It lists every verse the number stands in, and not only the few of the
+        // commonest Hebrew words that the KJV tags (issue #51): the index's rows
+        // and the verses of the original words, in the Bible's order.
+        let store = try XCTUnwrap(PSInterlinearStore.shared)
+        let books = try XCTUnwrap(PSBookOSISResolver.shared).books
+        var places: [String: Int] = [:]
+        for book in books {
+            for (chapter, verses) in book.verseMax.enumerated() {
+                for verse in 1...verses {
+                    places["\(book.longName) \(chapter + 1):\(verse)"] = places.count
+                }
+            }
+        }
+        XCTAssertEqual(places.count, Self.expectedRowCount)
+        for (input, tagged, count) in [
+            ("H0853", 18, 6_749), ("H3605", 24, 4_241), ("H8674", 0, 4), ("G4007", 0, 3),
+            ("H430", 2_249, 2_249), ("H3068", 5_521, 5_523), ("G2443", 627, 627),
+        ] {
+            let list = try strongs(input, limit: 0)
+            XCTAssertEqual(list.count, count, input)
+            let order = list.compactMap { places[$0.reference] }
+            XCTAssertEqual(order.count, count, "\(input) lists a verse there is not")
+            XCTAssertTrue(zip(order, order.dropFirst()).allSatisfy(<),
+                          "\(input) is out of order, or lists a verse twice")
+            let expression = try XCTUnwrap(PSSearchQuery.fts5Expression(
+                fromUserInput: input, matchType: .AndSearch, fuzzy: false, strongs: true))
+            let index = engine.runQuery(expression, scope: .AllRange, bookName: nil, limit: 0,
+                                        strongsTokens: nil).map(\.reference)
+            XCTAssertEqual(index.count, tagged, input)
+            let original = store.verses(
+                withAnyOf: Set(PSSearchQuery.strongsTokens(fromUserInput: input)), in: books)
+            XCTAssertEqual(Set(list.map(\.reference)),
+                           Set(index).union(original.map(\.reference)), input)
+            // A row shows what it was found by: a word of the KJV marked, or else
+            // the original words, and never both. A few have neither, as before:
+            // the KJV's marker is on no English word, and the database's Greek has
+            // another word there (G2443 in Matthew 9:4).
+            let withTheWord = Set(original.map(\.reference))
+            for row in list {
+                let isMarked = !row.strongsMarks.isEmpty
+                    || row.strongsHeadings.contains { !$0.marks.isEmpty }
+                XCTAssertEqual(!row.originalWords.isEmpty,
+                               !isMarked && withTheWord.contains(row.reference),
+                               "\(input) in \(row.reference)")
+            }
+            XCTAssertEqual(list.filter {
+                $0.strongsMarks.isEmpty && $0.strongsHeadings.isEmpty && $0.originalWords.isEmpty
+            }.count, input == "G2443" ? 5 : 0, input)
+
+            // The limit and the scope are the whole list's. Search asks for one row
+            // past what it lists, to know that there are more.
+            for limit in [1, 25, 1_001] as [Int32] {
+                XCTAssertEqual(try strongs(input, limit: limit).map(\.reference),
+                               list.prefix(Int(limit)).map(\.reference), "\(input), \(limit)")
+            }
+            let malachi = try XCTUnwrap(places["Malachi 4:6"])
+            for (scope, book, verses) in [
+                (.OTRange, nil, order.filter { $0 <= malachi }),
+                (.NTRange, nil, order.filter { $0 > malachi }),
+                (.BookRange, "Ezra", order.filter { places["Ezra 1:1"]! <= $0
+                        && $0 <= places["Ezra 10:44"]! }),
+            ] as [(PSSearchRange, String?, [Int])] {
+                XCTAssertEqual(try strongs(input, scope: scope, book: book, limit: 0)
+                    .compactMap { places[$0.reference] }, verses, "\(input), \(scope)")
+                XCTAssertEqual(try strongs(input, scope: scope, book: book, limit: 3)
+                    .compactMap { places[$0.reference] }, Array(verses.prefix(3)))
+            }
+        }
+
+        // A row the KJV does not tag is the index's own row of the verse.
+        let tattenai = try XCTUnwrap(try strongs("H8674", limit: 1_001).first)
+        XCTAssertEqual(tattenai.reference, "Ezra 5:3")
+        XCTAssertEqual(tattenai.fullText.map { $0.hasPrefix("At the same time came to them Tatnai") },
+                       true, tattenai.fullText ?? "")
+        XCTAssertEqual(tattenai.originalWords.map(\.gloss), ["Tattenai"])
+        // A word of a Psalm's title brings the title with it: it is in no part of
+        // the verse's own text.
+        let sixth = try XCTUnwrap(
+            try strongs("H5921", scope: .BookRange, book: "Psalms", limit: 0)
+                .first { $0.reference == "Psalms 6:1" })
+        XCTAssertEqual(sixth.strongsHeadings.map(\.marks), [[]])
+        XCTAssertEqual(sixth.strongsHeadings.first?.text.contains("upon Sheminith"), true,
+                       sixth.strongsHeadings.first?.text ?? "")
+        XCTAssertFalse(sixth.originalWords.isEmpty)
+        // One of the verse itself shows no title.
+        let third = try XCTUnwrap(
+            try strongs("H5921", scope: .BookRange, book: "Psalms", limit: 0)
+                .first { $0.reference == "Psalms 3:1" })
+        XCTAssertEqual(third.strongsHeadings, [])
+        XCTAssertFalse(third.originalWords.isEmpty)
+        // Two numbers list the verses of either, and what is not a number is
+        // looked for among the KJV's tags as ever.
+        XCTAssertEqual(try strongs("H8674 G4007", limit: 0).count, 7)
+        XCTAssertEqual(try strongs("H8674 zzzzz", limit: 0).count, 4)
+        XCTAssertEqual(try strongs("zzzzz", limit: 0).count, 0)
+
+        // A search for an original word's number finds the verse it is in.
+        // `testEveryNumberedWordIsFoundByItsNumber` has the rest of the Bible.
+        for (name, chapter) in [("Psalms", 3), ("Ezra", 5), ("John", 3)] {
+            let words = try XCTUnwrap(store.chapter(module: "KJV", ref: "\(name) \(chapter)")).words
+            var verses: [String: Set<String>] = [:]
+            for word in words.values.joined() {
+                for number in word.strongs {
+                    verses[number, default: []].insert("\(name) \(chapter):\(max(1, word.verse))")
+                }
+            }
+            for (number, references) in verses {
+                let list = try strongs(number, scope: .BookRange, book: name, limit: 0)
+                XCTAssertTrue(references.isSubset(of: list.map(\.reference)),
+                              "\(number) does not list \(references)")
+            }
+        }
     }
 
     // MARK: - Text normalisation (MOVED here from SwordOracleCaptureTests, step 12)

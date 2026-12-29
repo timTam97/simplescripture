@@ -122,7 +122,7 @@ struct LexiconDetail: Equatable, Sendable {
     let kjvVerses: Int
     /// Verses whose Hebrew or Greek has the word.
     let originalVerses: Int
-    /// Verses in either.
+    /// Verses in either, which are the ones a Strong's search lists.
     let searchVerses: Int
     /// The commonest first, at most twelve.
     let renderings: [LexiconRendering]
@@ -130,7 +130,7 @@ struct LexiconDetail: Equatable, Sendable {
     let related: [LexiconRow]
 
     /// The verses Find all occurrences lists: what a Strong's search finds.
-    var foundVerses: Int { kjvVerses }
+    var foundVerses: Int { searchVerses }
 
     /// The uses that `renderings` does not count: in a translation past the twelfth, or with
     /// no word of their own in the KJV, as most of ὁ's.

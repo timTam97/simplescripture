@@ -70,7 +70,7 @@ descriptions, as Robinson's text, are under Creative Commons Attribution-ShareAl
 | `occurrences` | How many times the KJV is tagged with the number. |
 | `kjv_verses` | In how many verses. |
 | `original_verses` | How many verses have the word in the interlinear. A Psalm's title counts as verse 1. |
-| `search_verses` | How many verses are in either. |
+| `search_verses` | How many verses are in either: what Find all occurrences lists. |
 | `section` | `sections.id`, or NULL for the 101 unused Greek numbers, which no list shows. |
 
 `sections`: the letters, or for the grammar codes the parts of speech, in the order to show

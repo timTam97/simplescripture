@@ -527,10 +527,7 @@ final class PSSearchEngine {
                 // What the reader reads, in its order: the canonical headings,
                 // then the verse.
                 let headings = verse.headings.filter(\.isCanonical)
-                let titles = headings.map {
-                    ChapterTextRenderer.searchableWords(of: $0.runs).words
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                }
+                let titles = Self.titles(of: verse)
                 let found = PSSearchQuery.strongsHighlightRanges(
                     taggedWithAnyOf: numbers,
                     wordMap: wordMaps[row.result],
@@ -549,10 +546,132 @@ final class PSSearchEngine {
         }
     }
 
+    /// The titles that stand over a verse, as a result row shows them: a Psalm's.
+    private static func titles(of verse: ChapterVerse) -> [String] {
+        verse.headings.filter(\.isCanonical).map {
+            ChapterTextRenderer.searchableWords(of: $0.runs).words
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// Gives a row with nothing to mark the original words it was found by. One of a
+    /// Psalm's title brings the title with it, as a marked word of one does: shown
+    /// under the verse alone, it would read as a word of the verse.
+    private static func show(_ words: [FoundOriginalWord], in result: PSSearchResult,
+                             module: String) {
+        guard result.strongsMarks.isEmpty, result.strongsHeadings.isEmpty else { return }
+        result.originalWords = distinctWords(words)
+        guard result.originalWords.contains(where: \.isInTitle),
+              let verse = PSContentReader.shared.chapterDocument(
+                  module: module, ref: result.reference, kind: .bible,
+                  options: strongsTaggedOptions, applyBookmarkHighlights: false,
+                  onlyVerses: [1]
+              )?.verses.first(where: { $0.number == 1 }) else { return }
+        result.strongsHeadings = titles(of: verse).map { PSMarkedText(text: $0, marks: []) }
+    }
+
+    /// A row a query found: its rowid, what it is listed as, and for a Strong's
+    /// search its word map, empty when the KJV tags none of the numbers in it.
+    private struct Row {
+        let id: Int64
+        let result: PSSearchResult
+        var wordMap = ""
+    }
+
+    /// How many rows of an index come before each chapter's, keyed `Gen 1`.
+    ///
+    /// The build inserts a row for every verse of the versification, in order, into
+    /// an empty table, so a verse's rowid is its place in the Bible, from 1.
+    /// `search-index-KJV.digest` pins the rows and their order, and `union` checks
+    /// the reference of each row it reads by one of these.
+    private static let rowsBeforeChapter: [String: Int64] = {
+        var rows: [String: Int64] = [:]
+        var count: Int64 = 0
+        for book in PSBookOSISResolver.shared?.books ?? [] {
+            for (index, verses) in book.verseMax.enumerated() {
+                rows["\(book.osisName) \(index + 1)"] = count
+                count += Int64(verses)
+            }
+        }
+        return rows
+    }()
+
+    /// `rows`, which the KJV's tags found, and the verses that only the original
+    /// words found (`originals`, by rowid), in canonical order: the first `limit`
+    /// of them all, or every one when it is 0.
+    ///
+    /// Each list is itself the first `limit` of its kind, and that is enough. A
+    /// row among the first `limit` of the two together is among the first `limit`
+    /// of whichever it came from.
+    ///
+    /// A verse's row is read by its rowid. `reference` is UNINDEXED, so a query
+    /// for it reads the whole table.
+    private func union(_ rows: [Row], _ originals: [(row: Int64, match: InterlinearMatch)],
+                       limit: Int32) throws -> [Row] {
+        guard !originals.isEmpty else { return rows }
+        let statement = try prepare("SELECT reference, text_plain FROM verses WHERE rowid = ?;")
+        defer { sqlite3_finalize(statement) }
+
+        var union: [Row] = []
+        var rest = rows[...]
+        for (id, match) in originals {
+            while let row = rest.first, row.id <= id {
+                union.append(rest.removeFirst())
+            }
+            if limit > 0, union.count >= Int(limit) { break }
+            guard union.last?.id != id else { continue }
+            sqlite3_bind_int64(statement, 1, id)
+            guard sqlite3_step(statement) == SQLITE_ROW,
+                  Self.text(statement, 0) == match.reference else {
+                PSContentStore.fail("row \(id) of the search index is not \(match.reference)")
+                sqlite3_reset(statement)
+                continue
+            }
+            union.append(Row(id: id, result: PSSearchResult(
+                reference: match.reference, fullText: Self.text(statement, 1)
+            )))
+            sqlite3_reset(statement)
+        }
+        union += rest
+        return limit > 0 ? Array(union.prefix(Int(limit))) : union
+    }
+
+    /// `words` as a result row shows them: each once, and without the punctuation
+    /// that follows it in the verse.
+    ///
+    /// A word is the same one when its letters and its gloss are. The points and
+    /// accents change with its place in the verse, and H0853 can stand in one a
+    /// dozen times. A maqaf stays, because it is how the word is written.
+    static func distinctWords(_ words: [FoundOriginalWord]) -> [FoundOriginalWord] {
+        var seen: Set<[String]> = []
+        return words.compactMap { word in
+            let original = word.original.trimmingCharacters(in: sentencePunctuation)
+            guard seen.insert([
+                PSSearchQuery.foldForIndex(original), word.gloss,
+            ]).inserted else { return nil }
+            return FoundOriginalWord(original: original, gloss: word.gloss, script: word.script,
+                                     isInTitle: word.isInTitle)
+        }
+    }
+
+    /// Every mark that ends a clause in the interlinear database: the Greek stops
+    /// (its `·` would run into the row's own), sof pasuq and paseq.
+    private static let sentencePunctuation = CharacterSet(charactersIn: " ,.;\u{B7}\u{05C3}\u{05C0}")
+
     /// Runs a query against an already-built index. Returns an empty array if the
     /// index isn't fresh. The FTS5 expression should be produced by `PSSearchQuery`.
-    /// If `strongsTokens` is non-empty, each returned result is marked where its
-    /// verse's word map tags any of them (`markStrongsWords`).
+    ///
+    /// **With `strongsTokens`, it lists every verse the numbers stand in**, and not
+    /// only those the KJV tags. The index has the KJV's tags alone, and they leave
+    /// out most uses of the commonest Hebrew words: H3605, "all", is tagged in 24
+    /// verses and stands in 4,241 (issue #51). So the verses whose original words
+    /// carry a number (`PSInterlinearStore.verses`) are listed with the index's own.
+    /// They are looked up as the query runs: an index with them in it would be
+    /// another index, and every reader would have to build it again.
+    ///
+    /// Each result is then marked where its verse's word map tags a number
+    /// (`markStrongsWords`), and one with nothing to mark is given the original
+    /// words instead (`PSSearchResult.originalWords`).
     ///
     /// No cancel flag: callers run this off the main thread under a generation
     /// counter and discard superseded results, so cancelling could only save CPU
@@ -584,8 +703,8 @@ final class PSSearchEngine {
         // searches we also pull `word_map`, which says which of the verse's words
         // the number tags (`markStrongsWords`).
         var sql = wantWordMap
-            ? "SELECT reference, text_plain, word_map FROM verses WHERE verses MATCH ?"
-            : "SELECT reference, text_plain FROM verses WHERE verses MATCH ?"
+            ? "SELECT rowid, reference, text_plain, word_map FROM verses WHERE verses MATCH ?"
+            : "SELECT rowid, reference, text_plain FROM verses WHERE verses MATCH ?"
 
         var testamentValue: Int32?
         if scope == .OTRange { testamentValue = 1 }
@@ -625,15 +744,16 @@ final class PSSearchEngine {
         if let testamentValue { sqlite3_bind_int(st, p, testamentValue); p += 1 }
         if let bookOsis { bind(st, p, bookOsis); p += 1 }
 
-        var results: [PSSearchResult] = []
-        // One per result, for a Strong's search.
-        var wordMaps: [String] = []
+        var rows: [Row] = []
         while true {
             let rc = sqlite3_step(st)
             if rc == SQLITE_ROW {
-                let ref = Self.text(st, 0) ?? ""
-                results.append(PSSearchResult(reference: ref, fullText: Self.text(st, 1)))
-                if wantWordMap { wordMaps.append(Self.text(st, 2) ?? "") }
+                rows.append(Row(
+                    id: sqlite3_column_int64(st, 0),
+                    result: PSSearchResult(reference: Self.text(st, 1) ?? "",
+                                           fullText: Self.text(st, 2)),
+                    wordMap: wantWordMap ? Self.text(st, 3) ?? "" : ""
+                ))
             } else if rc == SQLITE_DONE {
                 break
             } else {
@@ -641,14 +761,40 @@ final class PSSearchEngine {
                 break
             }
         }
-        // Done with the index before the rows are marked, which reads the
-        // content store: a statement not yet reset may still hold the index's
-        // read transaction, and an index build waits on it.
+        // Done with the index before the original words are searched and the rows
+        // marked, which read the other stores: a statement not yet reset may still
+        // hold the index's read transaction, and an index build waits on it.
         sqlite3_reset(st)
+        guard wantWordMap else { return rows.map(\.result) }
 
-        if wantWordMap {
-            Self.markStrongsWords(in: results, wordMaps: wordMaps,
-                                  numbers: tokenSet, module: moduleName)
+        var originals: [(row: Int64, match: InterlinearMatch)] = []
+        if let store = PSInterlinearStore.shared, store.hasModule(moduleName),
+           let resolver = PSBookOSISResolver.shared {
+            // The same scope as the SQL's.
+            let books = resolver.books.filter {
+                (testamentValue == nil || $0.testament == testamentValue.map(Int.init))
+                    && (bookOsis == nil || $0.osisName == bookOsis)
+            }
+            originals = store.verses(
+                withAnyOf: tokenSet, in: books, limit: limit > 0 ? Int(limit) : .max
+            ).compactMap { match in
+                Self.rowsBeforeChapter["\(match.bookOsis) \(match.chapter)"]
+                    .map { (row: $0 + Int64(match.verse), match: match) }
+            }
+            do {
+                rows = try union(rows, originals, limit: limit)
+            } catch {
+                dlog("PSSearchEngine: rows by rowid failed: \(error.localizedDescription)")
+            }
+        }
+
+        let results = rows.map(\.result)
+        Self.markStrongsWords(in: results, wordMaps: rows.map(\.wordMap),
+                              numbers: tokenSet, module: moduleName)
+        let wordsByRow = Dictionary(originals.map { ($0.row, $0.match.words) },
+                                    uniquingKeysWith: { first, _ in first })
+        for row in rows {
+            Self.show(wordsByRow[row.id] ?? [], in: row.result, module: moduleName)
         }
         return results
     }

@@ -859,25 +859,21 @@ struct ChapterTextView: View {
                 .id(pane.rowLayout)
             }
             .scrollPosition($pane.scrollPosition)
-            // NO scroll edge effect at the BOTTOM: the text runs crisp under the
-            // floating tab bar's glass. Both styles were tried there and rejected
-            // by the owner (MEASURED, iOS 27.2): `.soft` blurs the last lines
-            // beside the bar progressively, and `.hard` lays a backing a shade off
-            // the page behind the bar (visible in dark mode) and slices the line on
-            // its edge in half, crisp on one side and ghosted on the other.
-            .scrollEdgeEffectHidden(true, for: .bottom)
-            // A SOFT edge effect at the TOP: the text going up under the status
-            // bar and the navigation bar is blurred, most at the screen's edge and
-            // tapering to none at the bar's foot, so the status bar stays legible
-            // without the page being darkened (the owner's ask, after a Slack
-            // reference). It replaces a gradient of the page's background over the
-            // status bar, which dimmed the text and left it sharp. Not a material
-            // masked to the status bar either (MEASURED, iOS 27.2): a material's
-            // blur radius is fixed, so where its mask fades a crisp copy of the
-            // text shows through, and the line on the fade is cut in two, blurred
-            // above and sharp below. Stacked materials do not blur one another,
-            // and the only variable blur in the SDK is private.
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            // NO scroll edge effect of the reader's own, at either end.
+            //
+            // BOTTOM: the text runs crisp under the floating tab bar's glass. Both
+            // styles were tried there and rejected by the owner (MEASURED, iOS
+            // 27.2): `.soft` blurs the last lines beside the bar progressively, and
+            // `.hard` lays a backing a shade off the page behind the bar (visible in
+            // dark mode) and slices the line on its edge in half, crisp on one side
+            // and ghosted on the other.
+            //
+            // TOP: only the status bar is blurred, by `StatusBarBlur` over the whole
+            // screen (`ReaderScreen`). This scroll view's own effect cannot stop
+            // there: UIKit sizes it from everything over the scroll view, the
+            // navigation bar included, and `.soft` runs on past the bar and dims the
+            // first line the reader is reading.
+            .scrollEdgeEffectHidden(true, for: .vertical)
             // Edge-to-edge (see the file header): the scroll view fills the window
             // (`ignoresSafeArea`) and the CONTENT carries the safe-area insets
             // (`contentMargins`), so no line is obscured at rest.
@@ -1027,6 +1023,19 @@ private extension View {
                 layoutStore.verse(at: offset, fallback: fallbackVerse),
                 from: surface
             )
+        }
+    }
+
+    /// Reports a part of a flowing paragraph that shows no verse, a heading or the
+    /// space under the text, while it is at the top (`ReaderPaneModel.gapAtTop`).
+    func reportsGapAtTop(nextTo verse: Int, pane: ReaderPaneModel,
+                         surface: Int) -> some View {
+        onGeometryChange(for: Bool.self) { proxy in
+            let frame = proxy.frame(in: .scrollView)
+            return frame.minY <= 1 && frame.maxY > 1
+        } action: { _, isTopmost in
+            guard isTopmost else { return }
+            pane.gapAtTop(nextTo: verse, from: surface)
         }
     }
 
@@ -1366,8 +1375,94 @@ final class TextGlyphStore: @unchecked Sendable {
     }
 }
 
+/// How much of a tall text is drawn at once: the lines on the screen and some way
+/// above and below them.
+///
+/// **SwiftUI shows nothing at all of a `TextRenderer`'s drawing that is taller than
+/// 8,192 px**, and logs nothing. The row is blank, or still shows what it drew last:
+/// a link from John 3 to Jeremiah 51 left John's words there under the new title.
+/// MEASURED (iOS 27.3 simulators): 8,181 px were drawn and 8,250 were not on an
+/// iPhone 18 Pro (3x), 8,181 and 8,227 on an iPad Pro 11-inch (2x), with the text
+/// selectable or not. At the default size on that iPhone 9 commentary records and 79
+/// of the KJV's flowing paragraphs are taller. The limit is on what is drawn and not
+/// on the text: a band at a time, a text of 681,739 px showed the same ink as a
+/// plain `Text` at its top, in its middle and at its end.
+///
+/// A plain `Text` is no way out. It keeps a bitmap of its whole height (285 MB for
+/// one of 361,322 px in one colour, against 22 MB for twice that here), and past
+/// 2^28 px of area, which the largest text sizes reach, it shows nothing either.
+enum TextDrawingBand {
+    /// The tallest text its own row draws, in pixels. A taller one is laid out twice,
+    /// which took 60 to 125 ms more as Jeremiah 51 opened on an iPad (iOS 27.3), so
+    /// this is as near the limit as is safe: what is left is for glyphs drawn
+    /// outside their lines.
+    static let tallestWhole: CGFloat = 8192 * 15 / 16
+    /// The band's own height, in pixels. The quarter left over is for the lines that
+    /// cross its edges as well.
+    static let tallest: CGFloat = 8192 * 3 / 4
+    /// How far the screen moves before the band follows, in pixels.
+    static let step: CGFloat = 768
+
+    /// Whether the row draws a text of `height` itself. `limit` is
+    /// `EnvironmentValues.tallestWholeText`.
+    static func fits(_ height: CGFloat, displayScale: CGFloat,
+                     limit: CGFloat = tallestWhole) -> Bool {
+        height * displayScale <= limit
+    }
+
+    /// The band to draw of a text of `height`, of which `visible` is on the screen,
+    /// or its top where that is not known. In points from the top of the text.
+    static func band(ofTextHeight height: CGFloat, visible: ClosedRange<CGFloat>?,
+                     displayScale: CGFloat) -> Range<CGFloat> {
+        let tallest = Self.tallest / displayScale
+        guard height > tallest else { return 0..<tallest }
+        let step = Self.step / displayScale
+        let middle = visible.map { ($0.lowerBound + $0.upperBound) / 2 } ?? 0
+        let top = ((middle - tallest / 2) / step).rounded() * step
+        let clamped = min(max(0, top), height - tallest)
+        return clamped..<(clamped + tallest)
+    }
+}
+
+extension EnvironmentValues {
+    /// `TextDrawingBand.tallestWhole`, but for a test that has a short text drawn both
+    /// ways, to see that the two are the same.
+    @Entry var tallestWholeText: CGFloat = TextDrawingBand.tallestWhole
+}
+
+/// Draws one band of a text too tall to be drawn whole, and nothing of one that is
+/// not: `VerseTrackingTextRenderer` draws that.
+struct TextBandRenderer: TextRenderer {
+    let band: Range<CGFloat>
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        guard !TextDrawingBand.fits(layout.height,
+                                    displayScale: context.environment.displayScale,
+                                    limit: context.environment.tallestWholeText)
+        else { return }
+        let top = layout.first?.typographicBounds.rect.minY ?? 0
+        for line in layout {
+            let bounds = line.typographicBounds.rect
+            if bounds.maxY - top > band.lowerBound, bounds.minY - top < band.upperBound {
+                context.draw(line)
+            }
+        }
+    }
+}
+
+private extension Text.Layout {
+    /// From the top of the first line to the foot of the last.
+    var height: CGFloat {
+        guard let first, let last else { return 0 }
+        return last.typographicBounds.rect.maxY - first.typographicBounds.rect.minY
+    }
+}
+
 /// Draws the text unchanged and records where each verse's runs were laid out, for
 /// `VerseLayoutStore.verse(at:)` to answer with an offset from the top of the text.
+///
+/// A text too tall to be drawn whole is recorded and not drawn: `drawsTallText(_:)`
+/// draws it.
 ///
 /// Internal rather than private so the unit tests can render through it.
 struct VerseTrackingTextRenderer: TextRenderer {
@@ -1409,6 +1504,10 @@ struct VerseTrackingTextRenderer: TextRenderer {
         // view, so measure each hit span from the layout's top and leading edge.
         let textOriginX = glyphStore == nil ? 0 : layout.lazy.map(\.origin.x).min() ?? 0
         let textOriginY = layout.first?.typographicBounds.rect.minY ?? 0
+        let drawsLines = TextDrawingBand.fits(
+            layout.height, displayScale: context.environment.displayScale,
+            limit: context.environment.tallestWholeText
+        )
 
         for line in layout {
             let lineBounds = line.typographicBounds.rect
@@ -1426,10 +1525,71 @@ struct VerseTrackingTextRenderer: TextRenderer {
                 }
             }
             if glyphStore != nil { glyphLines.append(glyphLine) }
-            context.draw(line)
+            if drawsLines { context.draw(line) }
         }
         layoutStore?.replace(with: fragments)
         glyphStore?.replace(with: glyphLines)
+    }
+}
+
+private extension View {
+    /// Draws `text`, laid out as this view lays it out, over a view whose renderer
+    /// leaves it undrawn for being too tall (`TextDrawingBand`).
+    ///
+    /// The two have to break their lines alike, or a tap would land on one word and
+    /// open another. They do at every width that is a whole number of pixels, as every
+    /// width of the reader's was that was measured. At 591.5 pt on a 3x screen, which
+    /// a `GeometryReader` rounds, some broke differently.
+    ///
+    /// **Over the row's `Text` and not in it, because a renderer is part of its
+    /// text's layout.** A band moves as the reader scrolls, and a new layout in the
+    /// scroll view's content sends the reader back to the position SwiftUI last had,
+    /// unless a finger moved it since. MEASURED (iOS 27.3) with the band given to the
+    /// row's own renderer: an animated `setContentOffset` from 384 to 884 pt was
+    /// thrown back on its way and ended at 54. An overlay's layout stays its own.
+    ///
+    /// The row's `Text` is still the only one a finger or VoiceOver finds.
+    func drawsTallText(_ text: Text, lineSpacing: CGFloat = 0) -> some View {
+        overlay(alignment: .topLeading) {
+            GeometryReader { proxy in
+                TallText(text: text, height: proxy.size.height)
+                    .lineSpacing(lineSpacing)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct TallText: View {
+    let text: Text
+    /// The row's. It is never less than its lines take, so where the row's own
+    /// renderer leaves them undrawn there is a copy here to draw them.
+    let height: CGFloat
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.tallestWholeText) private var limit
+    @State private var band: Range<CGFloat>?
+
+    var body: some View {
+        if !TextDrawingBand.fits(height, displayScale: displayScale, limit: limit) {
+            text
+                .textRenderer(TextBandRenderer(band: band ?? TextDrawingBand.band(
+                    ofTextHeight: height, visible: nil, displayScale: displayScale
+                )))
+                // Never cut short: the height offered is the row's, rounded.
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: Range<CGFloat>.self) { [displayScale] proxy in
+                    TextDrawingBand.band(
+                        ofTextHeight: proxy.size.height,
+                        visible: proxy.bounds(of: .scrollView).map { $0.minY...$0.maxY },
+                        displayScale: displayScale
+                    )
+                } action: { band = $0 }
+                // Not `accessibilityHidden(true)`, which left the copy and its links in
+                // the hierarchy wherever it was put (iOS 27.3): VoiceOver would have
+                // read a tall text twice.
+                .accessibilityRepresentation { EmptyView() }
+        }
     }
 }
 
@@ -1447,6 +1607,8 @@ private struct ParagraphRow: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(paragraph.headings.enumerated()), id: \.offset) { _, heading in
                 HeadingRow(heading: heading, pane: pane, style: style)
+                    .reportsGapAtTop(nextTo: paragraph.verses.first?.number ?? 1,
+                                     pane: pane, surface: surface)
             }
             // A paragraph can be the intro alone, with its title hoisted into the
             // heading above and no text left: 117 psalms open `PSALM n.` and then
@@ -1466,7 +1628,12 @@ private struct ParagraphRow: View {
                         pane: pane,
                         surface: surface
                     )
-                    .padding(.bottom, style.fontSize * 0.55)
+                // The space between two paragraphs, a view so that it can be asked
+                // where it is.
+                Color.clear
+                    .frame(height: style.fontSize * 0.55)
+                    .reportsGapAtTop(nextTo: paragraph.verses.last?.number ?? 1,
+                                     pane: pane, surface: surface)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1575,11 +1742,13 @@ private struct HeadingRow: View {
     var body: some View {
         let linksWords = !heading.strongsWords.isEmpty
         let text = ChapterTextRenderer.text(for: heading, style: style, flashing: pane.flashedStrongsWord)
-        ChapterTextRenderer.wordTapText(text, linksWords: linksWords)
+        let drawn = ChapterTextRenderer.wordTapText(text, linksWords: linksWords)
+        drawn
             .textRenderer(VerseTrackingTextRenderer(layoutStore: nil, glyphStore: linksWords ? glyphs : nil))
             // A Psalm's title is tagged like its verses.
             .handlesWordTaps(in: pane, glyphs: glyphs, enabled: linksWords)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .drawsTallText(drawn)
             .padding(.top, style.fontSize * 0.7)
             .padding(.bottom, style.fontSize * 0.3)
             .accessibilityAddTraits(.isHeader)
@@ -1617,8 +1786,9 @@ private struct ChapterRunsText: View {
     @State private var glyphs = TextGlyphStore()
 
     var body: some View {
+        let lineSpacing = style.fontSize * (style.lineSpacingMultiple - 1)
         text
-            .lineSpacing(style.fontSize * (style.lineSpacingMultiple - 1))
+            .lineSpacing(lineSpacing)
             .textRenderer(
                 VerseTrackingTextRenderer(layoutStore: verseLayoutStore,
                                           glyphStore: linksWords ? glyphs : nil)
@@ -1626,6 +1796,7 @@ private struct ChapterRunsText: View {
             .textSelection(.enabled)
             .handlesWordTaps(in: pane, glyphs: glyphs, enabled: linksWords)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .drawsTallText(text, lineSpacing: lineSpacing)
             .routesChapterLinks(to: pane)
             .id(linksWords)
     }
@@ -1651,7 +1822,7 @@ struct EntryTextView: View {
     /// The default is resolved when the PARENT's body builds this view, and a
     /// `UserDefaults` read subscribes that body to nothing. A parent that can
     /// stay on screen across a Settings change must pass
-    /// `.current(observing:)` instead, as `DictionaryEntryView` does.
+    /// `.current(observing:)` instead, as `DictionaryEntryPage` does.
     var style: ChapterTextRenderer.Style = .current()
     /// Whether the body renders in the SYSTEM face instead of the user's font.
     /// Footnotes, morph entries and the Dictionary use the user's font; the

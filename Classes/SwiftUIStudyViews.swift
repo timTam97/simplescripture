@@ -278,10 +278,7 @@ struct StudyPopupSheet: View {
               let next = PSInfoPopupContent.lexiconEntry(
                   module: module,
                   key: key,
-                  // The Bible's entries offer the search, and a commentary's do
-                  // not. An original word is the Bible's whether or not its own
-                  // number is one the KJV tags.
-                  allowsSearch: word != nil || content?.searchTerm != nil
+                  allowsSearch: content?.searchTerm != nil
               ) else {
             return
         }
@@ -416,7 +413,8 @@ private struct OriginalWordHeader: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel { _ in
             Text(verbatim: place)
-            InterlinearSpokenWord(word: word, script: tapped.script)
+            InterlinearSpokenWord(original: word.original, gloss: word.gloss,
+                                  script: tapped.script)
             if let parsing = word.parsing {
                 Text(verbatim: parsing.description)
             }

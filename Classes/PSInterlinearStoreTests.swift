@@ -196,6 +196,180 @@ final class PSInterlinearStoreTests: XCTestCase {
         XCTAssertEqual(word.strongs, ["H01"])
     }
 
+    // MARK: - Searching
+
+    /// A book as the search is given it. Only its two names matter to it.
+    private func book(_ osis: String, _ name: String) -> PSVersificationBook {
+        PSVersificationBook(osisName: osis, name: name, longName: name, localisedName: name,
+                            shortName: "", preferredAbbreviation: "", abbreviation: "",
+                            testament: 1, verseMax: [1])
+    }
+
+    /// `Psalms 3:1 a b`: the verse a search found and its words.
+    private func described(_ matches: [InterlinearMatch]) -> [String] {
+        matches.map { "\($0.reference) " + $0.words.map(\.original).joined(separator: " ") }
+    }
+
+    func testASearchFindsTheVersesWithANumberInTheBooksOrder() throws {
+        // The file keeps its books by name, so Exodus is before Genesis in it.
+        let store = try XCTUnwrap(PSInterlinearStore(path: makeFile(chapters: [
+            Chapter(book: "Gen", number: 1, words: [
+                ["1", "א", "a", "one", "H0430", "", ""],
+                ["1", "ב", "b", "two", "H04300", "", ""],
+                ["2", "ג", "g", "three", "H0430 H03050", "", ""],
+                ["2", "ד", "d", "four", "H0430", "", ""],
+                // In the gloss, and not a number the word has.
+                ["3", "ה", "h", "H0430", "H01", "", ""],
+                ["4", "ו", "w", "six", "", "", ""],
+            ]),
+            Chapter(book: "Gen", number: 2, words: [["7", "ז", "z", "seven", "H03050", "", ""]]),
+            Chapter(book: "Exod", number: 1, words: [["5", "ח", "ch", "eight", "H0430", "", "1"]]),
+            Chapter(book: "Ps", number: 3, words: [
+                ["0", "ט", "t", "a psalm", "H0430", "", ""],
+                ["1", "י", "y", "LORD", "H03068", "", ""],
+                ["1", "כ", "k", "God", "H0430", "", ""],
+            ]),
+            Chapter(book: "John", number: 3, words: [
+                ["16", "θεός", "theos", "God", "G25", "", ""],
+                ["17", "κόσμος", "kosmos", "world", "G2588", "", ""],
+            ]),
+        ])))
+        let genesis = book("Gen", "Genesis"), exodus = book("Exod", "Exodus")
+        let psalms = book("Ps", "Psalms"), john = book("John", "John")
+        let all = [genesis, exodus, psalms, john]
+        func found(_ numbers: Set<String>, in books: [PSVersificationBook],
+                   limit: Int = .max) -> [String] {
+            described(store.verses(withAnyOf: numbers, in: books, limit: limit))
+        }
+
+        // Every word with the number, and a Psalm's title in its first verse.
+        let god = ["Genesis 1:1 א", "Genesis 1:2 ג ד", "Exodus 1:5 ח", "Psalms 3:1 ט כ"]
+        XCTAssertEqual(found(["H430", "H0430"], in: all), god)
+        // The second of a word's two numbers, across two chapters.
+        XCTAssertEqual(found(["H03050"], in: all), ["Genesis 1:2 ג", "Genesis 2:7 ז"])
+        // Two numbers on one word find it once.
+        XCTAssertEqual(found(["H0430", "H03050"], in: [genesis]),
+                       ["Genesis 1:1 א", "Genesis 1:2 ג ד", "Genesis 2:7 ז"])
+        // The whole number: not one it begins, nor one it ends.
+        XCTAssertEqual(found(["G25"], in: all), ["John 3:16 θεός"])
+        XCTAssertEqual(found(["G258", "G588", "H043", "430"], in: all), [])
+        XCTAssertEqual(found([], in: all), [])
+        XCTAssertEqual(found([""], in: all), [])
+
+        // The books asked for, and the first of what is in them.
+        XCTAssertEqual(found(["H0430"], in: [psalms]), ["Psalms 3:1 ט כ"])
+        XCTAssertEqual(found(["H0430"], in: []), [])
+        for limit in 0...5 {
+            XCTAssertEqual(found(["H0430"], in: all, limit: limit), Array(god.prefix(limit)))
+        }
+
+        let psalm = try XCTUnwrap(store.verses(withAnyOf: ["H0430"], in: [psalms]).first)
+        XCTAssertEqual(psalm, InterlinearMatch(
+            bookOsis: "Ps", chapter: 3, verse: 1, reference: "Psalms 3:1", words: [
+                FoundOriginalWord(original: "ט", gloss: "a psalm", script: .hebrew,
+                                  isInTitle: true),
+                FoundOriginalWord(original: "כ", gloss: "God", script: .hebrew),
+            ]
+        ))
+        XCTAssertEqual(store.verses(withAnyOf: ["G2588"], in: all).first?.words,
+                       [FoundOriginalWord(original: "κόσμος", gloss: "world", script: .greek)])
+        // The reader's own reads go on between a search's chapters.
+        XCTAssertEqual(store.chapter(bookOsis: "Gen", chapter: 2)?.words[7]?.count, 1)
+    }
+
+    /// A bad chapter costs a search its own verses and no others.
+    func testASearchSkipsAMalformedChapter() throws {
+        let good = [["1", "א", "a", "gloss", "H0430", "", ""]]
+        let store = try XCTUnwrap(PSInterlinearStore(path: makeFile(chapters: [
+            Chapter(book: "Gen", number: 1, words: good),
+            Chapter(book: "Gen", number: 2, words: good + [["2", "א", "a", "gloss", "H0430", ""]]),
+            Chapter(book: "Gen", number: 3, words: good + [["two", "א", "a", "gloss", "H0430", "", ""]]),
+            Chapter(book: "Gen", number: 4, words: good + [["2", "", "a", "gloss", "H0430", "", ""]]),
+            Chapter(book: "Gen", number: 5, words: good, rawSize: 3),
+            Chapter(book: "Gen", number: 6, words: good, rawSize: -1),
+            Chapter(book: "Gen", number: 7, words: good),
+        ]), reportFailures: false))
+        XCTAssertEqual(
+            described(store.verses(withAnyOf: ["H0430"], in: [book("Gen", "Genesis")])),
+            ["Genesis 1:1 א", "Genesis 7:1 א"]
+        )
+    }
+
+    /// How many verses each number stands in, by the bundled file, with a Psalm's
+    /// title in verse 1 (issue #51).
+    func testASearchOfTheBundledFileFindsEveryVerse() throws {
+        let store = try XCTUnwrap(PSInterlinearStore.shared, "PSInterlinear.sqlite is not usable.")
+        let books = try XCTUnwrap(PSBookOSISResolver.shared).books
+        for (number, count) in [
+            ("H0853", 6_748), ("H03808", 3_951), ("H03605", 4_241), ("H0834", 4_438),
+            ("H05921", 4_487), ("H0413", 4_206), ("H08674", 4), ("G4007", 3),
+            ("H0430", 2_247), ("H03068", 5_517),
+        ] {
+            XCTAssertEqual(store.verses(withAnyOf: [number], in: books).count, count, number)
+        }
+        XCTAssertEqual(store.verses(withAnyOf: ["H08674"], in: books).map(\.reference),
+                       ["Ezra 5:3", "Ezra 5:6", "Ezra 6:6", "Ezra 6:13"])
+    }
+
+    /// Every word that has a number is found by it, so the verse a word was tapped in
+    /// is among the ones "Find all occurrences" finds. (Search lists the first 1,000.)
+    ///
+    /// A search for all of a book's numbers at once must find exactly the words the
+    /// reader shows a number for, in order. A word with one number is found by that
+    /// one alone. The few with two are looked for by each.
+    ///
+    /// The default tier takes eight books, with Aramaic, Psalm titles and Greek
+    /// among them; `PSDOC_EXHAUSTIVE=1` takes all sixty-six.
+    func testEveryNumberedWordIsFoundByItsNumber() throws {
+        let store = try XCTUnwrap(PSInterlinearStore.shared, "PSInterlinear.sqlite is not usable.")
+        let isExhaustive = ProcessInfo.processInfo.environment["PSDOC_EXHAUSTIVE"] != nil
+        let sample: Set<String> = ["Ruth", "Ezra", "Ps", "Dan", "Obad", "Matt", "Phlm", "3John"]
+        let books = try XCTUnwrap(PSBookOSISResolver.shared).books
+            .filter { isExhaustive || sample.contains($0.osisName) }
+        var words = 0, withTwo = 0
+        for book in books {
+            var expected: [InterlinearMatch] = []
+            var numbers: Set<String> = []
+            var pairs: [(number: String, reference: String)] = []
+            for chapter in 1...book.chapterCount {
+                let verses = try XCTUnwrap(
+                    store.chapter(bookOsis: book.osisName, chapter: chapter)
+                )
+                for verse in 1...book.verseMax[chapter - 1] {
+                    let numbered = ((verse == 1 ? verses.words[0] ?? [] : [])
+                        + (verses.words[verse] ?? [])).filter { !$0.strongs.isEmpty }
+                    guard !numbered.isEmpty else { continue }
+                    let match = InterlinearMatch(
+                        bookOsis: book.osisName, chapter: chapter, verse: verse,
+                        reference: "\(book.longName) \(chapter):\(verse)",
+                        words: numbered.map {
+                            FoundOriginalWord(original: $0.original, gloss: $0.gloss,
+                                              script: verses.script, isInTitle: $0.verse == 0)
+                        }
+                    )
+                    expected.append(match)
+                    words += numbered.count
+                    for word in numbered {
+                        numbers.formUnion(word.strongs)
+                        guard word.strongs.count > 1 else { continue }
+                        pairs += word.strongs.map { (number: $0, reference: match.reference) }
+                    }
+                }
+            }
+            let found = store.verses(withAnyOf: numbers, in: [book])
+            XCTAssertEqual(found.count, expected.count, book.name)
+            if let wrong = zip(found, expected).first(where: { $0 != $1 }) {
+                XCTFail("\(wrong.0) was found for \(wrong.1)")
+            }
+            for (number, reference) in pairs {
+                withTwo += 1
+                XCTAssertTrue(store.verses(withAnyOf: [number], in: [book])
+                    .contains { $0.reference == reference }, "\(number) in \(reference)")
+            }
+        }
+        if isExhaustive { XCTAssertEqual([words, withTwo], [440_342, 34]) }
+    }
+
     // MARK: - The bundled file
 
     /// Every chapter of the KJV reads, in its own script, with words for every

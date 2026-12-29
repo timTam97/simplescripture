@@ -430,6 +430,58 @@ final class SearchUITests: SimpleScriptureUITestCase {
                       "The row for Psalms 3:1 lost its verse: \"\(row.label)\".")
     }
 
+    /// A Strong's search lists the verses whose original words have the number,
+    /// tagged in the KJV or not, and says in the row which word it was. H8674,
+    /// Tattenai, is tagged nowhere and used to find nothing (issue #51).
+    @MainActor
+    func testAStrongsSearchListsVersesTheKJVDoesNotTag() throws {
+        relaunch(versePerLine: true, strongs: "strongsInvisiblePreference_KJV", arguments: [])
+        _ = search(for: "H8674")
+        turnOnStrongsSearch()
+
+        XCTAssertTrue(app.staticTexts["4 Results"].waitForExistence(timeout: 15),
+                      "H8674 does not list its four verses.")
+        let row = app.buttons["search.result.Ezra 5:6"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "H8674 lists no Ezra 5:6.")
+        XCTAssertTrue(row.label.contains("The copy of the letter that Tatnai"), row.label)
+        XCTAssertTrue(row.label.contains("Tattenai"),
+                      "The row does not show the word it was found by: \"\(row.label)\".")
+
+        // The keyboard may cover the later rows.
+        app.typeText("\n")
+        row.tap()
+        XCTAssertTrue(app.buttons["reading.reference-picker"]
+            .wait(for: \.label, toEqual: "Ezra 5", timeout: 10))
+        XCTAssertEqual(try verseAtTheTopOfTheReader()?.verse, 6,
+                       "The result did not open on its verse.")
+    }
+
+    /// "Find all occurrences" on an original word the KJV does not tag lists the
+    /// verse it was tapped in: the object marker in Genesis 1:7 (issue #51).
+    @MainActor
+    func testFindAllOnAnUntaggedOriginalWordListsItsVerse() throws {
+        relaunch(versePerLine: true, strongs: "strongsInvisiblePreference_KJV", arguments: [
+            "-interlinearPreference_KJV", "YES",
+            "-lastRef", "Genesis 1", "-bibleVersePosition", "7", "-bibleScrollPosition", "100",
+        ])
+        let word = app.buttons["interlinear.word.7.2"]
+        XCTAssertTrue(word.waitForExistence(timeout: 10))
+        XCTAssertTrue(word.label.hasPrefix("obj., "), word.label)
+        word.tap()
+        let findAll = app.buttons["study.find-all"]
+        XCTAssertTrue(findAll.waitForExistence(timeout: 10),
+                      "The word's entry does not offer Find all occurrences.")
+        findAll.tap()
+        buildTheIndexIfAsked()
+
+        XCTAssertTrue(app.staticTexts["First 1,000 Results"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.searchFields["Search"].value as? String, "H853")
+        let row = app.buttons["search.result.Genesis 1:7"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5),
+                      "The list leaves out the verse the word was tapped in.")
+        XCTAssertTrue(row.label.contains("obj."), row.label)
+    }
+
     // MARK: - Helpers
 
     /// Relaunches with the KJV's Strong's numbers showing, or, with `strongs`,

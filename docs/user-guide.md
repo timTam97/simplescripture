@@ -57,9 +57,9 @@ and a short translation.
 - Turn on **Red Letter** to show the short translations of Christ's words in red,
   as it does the verse's own text. The Greek stays as it is.
 - Tap a word to see its grammar in plain English and its dictionary entry, if it
-  has one. **Find all occurrences** appears where the KJV's own tags include that
-  word in the verse. It lists the verses the KJV tags, and the KJV leaves many
-  very common Hebrew words untagged, such as those for "all" and "not".
+  has one. **Find all occurrences** lists the verses the word is in. The list
+  stops at its first 1,000 verses, so for a very common word it may not reach the
+  verse you were reading. Choose **Book** in Search to list that book alone.
 - Turn on **Morphological Tags** to show each word's grammar in short form under
   it. In this mode the tags are not shown in the verse itself.
 - Tap a verse number and choose **Copy Hebrew** or **Copy Greek** to copy the
@@ -87,7 +87,10 @@ for words from one verse at a time.
 
 Enter words or a phrase. Search options let you match all words, any word or
 an exact phrase, and narrow the search to the Old Testament, New Testament or
-whole text. Strong's searching is available for the KJV.
+whole text. Strong's searching is available for the KJV. It finds every verse
+whose Hebrew or Greek has the number. The KJV leaves many very common Hebrew words
+untagged, such as those for "all" and "not"; where no English word can be marked,
+the result shows the original word and its meaning under the verse.
 
 To start another search, tap the Search tab again or tap the search field. The
 text in it is selected, so what you type replaces it. To add to it instead, tap
@@ -116,8 +119,9 @@ A word's page has its definition, the ways the KJV translates it with a count of
 each, and the related words. A grammar code's page explains the code in plain
 English.
 
-- **Find all occurrences** lists the verses the KJV tags with the word. Where the
-  KJV leaves many of a word's verses untagged, the page says how many there are.
+- **Find all occurrences** lists the verses the word is in, up to the first 1,000.
+  The translations are counted from the KJV's own tags. Where those leave out many of
+  a word's verses, the page says how many there are.
 - Tap the star on a page, or swipe a word in a list, to save the word. The star
   beside Grammar has your saved words and the words you read last.
 

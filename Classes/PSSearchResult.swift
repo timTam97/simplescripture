@@ -27,9 +27,16 @@ final class PSSearchResult: NSObject {
 
     /// For a Strong's search, the verse's canonical headings that hold a word
     /// the number tags — a Psalm's title, which `fullText` does not have —
-    /// with their marks. Empty for a text search and for every verse whose
-    /// title holds no such word.
+    /// with their marks. A title that one of `originalWords` is in is here with
+    /// none. Empty for a text search and for every verse whose title holds no
+    /// such word.
     var strongsHeadings: [PSMarkedText] = []
+
+    /// For a Strong's search, the original words that carry the number, when
+    /// there is no word of the KJV to mark for it, in the verse or its title. The
+    /// KJV tags few uses of the commonest Hebrew words, and a row with nothing
+    /// marked would look like a mistake.
+    var originalWords: [FoundOriginalWord] = []
 
     @objc(initWithReference:fullText:)
     init(reference: String, fullText: String?) {

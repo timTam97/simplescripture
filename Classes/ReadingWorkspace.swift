@@ -231,6 +231,10 @@ final class ReaderPaneModel {
                scrollPosition.viewID(type: Int.self) != landing.row {
                 verseLanding = nil
             }
+            // An offset restore names no row, so a row here is the reader leaving
+            // it: the status bar's scroll (MEASURED, iOS 27.3: written in the same
+            // millisecond as its first step), or `scrollToChapterTop()`.
+            if scrollPosition.viewID(type: Int.self) != nil { restoredVerse = nil }
         }
     }
 
@@ -389,6 +393,10 @@ final class ReaderPaneModel {
         /// but on a new scroll view rather than by scrolling the old one — see
         /// `scrollSurface` — and persists that position.
         case chapterStart
+        /// The chapter summary a commentary opens with, for a pane that was
+        /// resting on it when the same chapter was drawn again
+        /// (`verseRestore(_:of:)`). `.verse(1)` is the record under it.
+        case summary
     }
 
     /// The identity of this pane's scroll view: `ChapterTextView` keys its
@@ -435,6 +443,20 @@ final class ReaderPaneModel {
     }
 
     @ObservationIgnored private(set) var currentShownVerse = 1
+    /// Whether the pane is at the chapter summary a commentary opens with
+    /// (`summaryRow`), and not at the record for verse 1 under it.
+    ///
+    /// `currentShownVerse` is 1 on both, and so is the position key: a verse names
+    /// the record, because that is where the reference picker, a link and "View
+    /// in Commentary" open. So a rotation or another text size at the top of a
+    /// chapter went past the summary to the record. MEASURED (iOS 27.3, MHCC
+    /// Genesis 1, 18 pt): 497 pt of it scrolled off.
+    ///
+    /// Set by the view's own report and by whatever puts the pane at the top of
+    /// the chapter; cleared by whatever names a verse. It says nothing where
+    /// `summaryRow` is nil, which is every Bible chapter, and it is not
+    /// persisted: "0" / "1" are the top of the chapter in the keys as they are.
+    @ObservationIgnored private var restsOnSummary = true
     @ObservationIgnored private var verseToShow = 0
     /// Suppresses the transient scroll callbacks a size change produces, so a
     /// mid-transition offset is not mistaken for the user scrolling.
@@ -470,13 +492,16 @@ final class ReaderPaneModel {
     /// has the bars settling after a link parked during it. Until the reader
     /// moves it, the verse a link named is where the reader is.
     ///
-    /// Opened only by `apply(.verse)`. The width change's re-anchor on the
-    /// topmost verse opens none, so a height change after it keeps its offset.
+    /// Opened by `apply(.verse)` and `apply(.summary)`, and with the original
+    /// words shown by a width change. In the other layouts the width change's
+    /// re-anchor on the topmost verse opens none, so a height change after it
+    /// keeps its offset.
     @ObservationIgnored private var verseLanding: VerseLanding?
     private struct VerseLanding {
         let verse: Int
-        /// `rowID(containing: verse)`, which is not always the verse's own row:
-        /// a paragraph's in prose, the title's for verse 1.
+        /// The row that shows `verse` (`restingRow`), which is not always its own:
+        /// a paragraph's in prose, the title's for verse 1, the summary's for a
+        /// commentary that was at it.
         let row: Int
         /// The `restoreGeneration` of the restore that opened it.
         let generation: Int
@@ -484,10 +509,6 @@ final class ReaderPaneModel {
         /// asked for, nil on a chapter it has not reported on. A report of any
         /// other height has laid out rows the request may not have seen.
         var contentHeightAtRequest: CGFloat?
-        /// Whether the row is still to be asked for again once the new rows
-        /// have been laid out. Once per landing, except with the original words
-        /// shown (`scrollOffsetChanged`).
-        var awaitsLayout = true
         /// Whether the row has been handed to the scroll view. Until then the
         /// position holds what was there before, which says nothing about the
         /// landing (`scrollPosition`).
@@ -500,7 +521,8 @@ final class ReaderPaneModel {
     }
     /// How long after `stirredAt` a landing can still be moving the scroll view.
     /// MEASURED (iOS 27.3): at launches, links and display toggles its last step
-    /// came within a quarter of a second.
+    /// came within a quarter of a second. A restored offset's row is checked for
+    /// as long after it has landed (`checkRestoredRow`).
     static let landingSettleTime: Duration = .seconds(1)
     /// Whether `settleLandingAfterReports` has a hop on its way.
     @ObservationIgnored private var isLandingSettleQueued = false
@@ -545,6 +567,27 @@ final class ReaderPaneModel {
     /// that counts as a measurement (`topmostVerseChanged`) — whether that report
     /// changes the verse or confirms it.
     @ObservationIgnored private var offsetRestoreVerse: Int?
+    /// The verse saved with an offset restore, kept until the restore is over: the
+    /// offset has to come to rest in that verse's row (`checkRestoredRow`).
+    ///
+    /// Not `offsetRestoreVerse`, which the view's first report ends. This one is
+    /// there to be compared with what the view reports. Anything else that moves
+    /// the reader ends it, and so does `landingSettleTime` from the landing.
+    @ObservationIgnored private var restoredVerse: RestoredVerse?
+    private struct RestoredVerse {
+        let verse: Int
+        /// The row the view has reported at the top since. nil until it has.
+        ///
+        /// Not `currentShownVerse`: a new pane believes verse 1, and a report that
+        /// says so tells it nothing (`shownVerseIsMeasured`).
+        var shownRow: Int?
+        /// When the scroll view reported the offset. nil until it has.
+        var landedAt: ContinuousClock.Instant?
+        /// Whether the offset has been asked for a second time.
+        var isAskedAgain = false
+    }
+    /// Whether `checkRestoredRow` has a hop on its way.
+    @ObservationIgnored private var isRowCheckQueued = false
     /// Whether `currentShownVerse` says where the scroll view IS: the view
     /// reported it as the row at the top, or a restore that names a verse (or the
     /// top of the chapter) sent the scroll view there.
@@ -702,6 +745,7 @@ final class ReaderPaneModel {
         // It belongs to the offset restore that set it. Any newer instruction
         // ends it, another offset included, which sets its own below.
         offsetRestoreVerse = nil
+        restoredVerse = nil
         // So does it end the hops of every restore before it, and a verse
         // landing still open, which `.verse` opens again below.
         restoreGeneration &+= 1
@@ -709,8 +753,12 @@ final class ReaderPaneModel {
         let openLanding = verseLanding
         verseLanding = nil
         switch restore {
-        case .verse(let verse):
+        case .verse, .summary:
+            // The summary is verse 1 to everything but the row (`restingRow`).
+            var verse = 1
+            if case .verse(let named) = restore { verse = named }
             guard verse > 0 else { return }
+            restsOnSummary = restore == .summary
             // A newer instruction supersedes an offset restore that has not landed.
             outstandingOffsetRestore = nil
             // Until the target lands, the previous chapter/position's offset is not
@@ -720,7 +768,7 @@ final class ReaderPaneModel {
             currentShownVerse = verse
             shownVerseIsMeasured = true
             verseToShow = 0
-            let target = rowID(containing: verse)
+            let target = restingRow
             // The chapter's first row is the one landing nothing may report. It
             // rests at offset 0, which `lastScrollOffset` was just reset to, so
             // `scrollOffsetChanged` sees no move — and when the verse asked for is
@@ -753,8 +801,19 @@ final class ReaderPaneModel {
                 self.requestLandingRow()
             }
         case .offset(let offset):
+            // The verse this offset was saved with — see `offsetRestoreVerse`.
+            // The clamp is `persistPosition`'s.
+            let savedVerse = UserDefaults.standard
+                .string(forKey: versePositionKey)
+                .map { max(1, ($0 as NSString).integerValue) }
             guard offset > 0 else {
                 outstandingOffsetRestore = nil
+                // Every way to the top of a chapter saves "0" with "1". A later
+                // verse beside "0" was picked while this pane was hidden, and the
+                // app was left before the pane had shown it.
+                if let savedVerse, savedVerse > 1, isInChapter(savedVerse) {
+                    apply(.verse(savedVerse))
+                }
                 return
             }
             // A redisplay IN PLACE: the offset the scroll view is already at, under
@@ -777,20 +836,15 @@ final class ReaderPaneModel {
             // always was.
             let redisplaysInPlace = shownVerseIsMeasured
                 && abs(lastScrollOffset - offset) <= Self.scrollThreshold
-            // The verse this offset was saved with — see `offsetRestoreVerse`.
-            // The clamp is `persistPosition`'s.
-            let savedVerse = UserDefaults.standard
-                .string(forKey: versePositionKey)
-                .map { max(1, ($0 as NSString).integerValue) }
-            // With the original words shown, a relaunch goes to the saved VERSE.
-            // An offset counts the rows above it that the lazy stack has not laid
-            // out at an estimated height, and which rows those are differs from
-            // one launch to the next. These rows run from about 200 pt to over
-            // 700, so the estimate is far out: left with Psalms 119:105 at the
-            // top, the next launch opened on verse 151, and Numbers 7:84 on verse
-            // 35 (MEASURED, iOS 27.3). The row itself is landed on exactly. What
-            // is given up is how far into the verse the reader was.
-            if !redisplaysInPlace, interlinear != nil, let savedVerse {
+            // With a row per verse, a relaunch goes to the saved VERSE. An offset
+            // counts the rows above it that the lazy stack has not laid out at an
+            // estimated height, and which rows those are differs from one launch to
+            // the next. MEASURED (iOS 27.3): with the original words shown, rows of
+            // 200 pt to over 700, Psalms 119:105 opened on verse 151 and Numbers
+            // 7:84 on 35; without them, at 20 pt, Matthew 26:57 on 66 and Numbers
+            // 7:84 on 72. The row itself is landed on exactly. What is given up is
+            // how far into the verse the reader was.
+            if !redisplaysInPlace, let savedVerse, restoresByVerse(savedVerse) {
                 apply(.verse(savedVerse))
                 return
             }
@@ -802,6 +856,9 @@ final class ReaderPaneModel {
                 // `scrollOffsetChanged` would persist it) before the hop runs.
                 outstandingOffsetRestore = offset
                 offsetRestoreVerse = savedVerse
+                if let savedVerse, isInChapter(savedVerse) {
+                    restoredVerse = RestoredVerse(verse: savedVerse)
+                }
             } else if interlinear != nil, let openLanding, openLanding.isRequested,
                       reportedSample != nil {
                 // Nothing moves, so a verse landing nobody has moved the reader
@@ -830,6 +887,7 @@ final class ReaderPaneModel {
             lastScrollOffset = 0
             currentShownVerse = 1
             shownVerseIsMeasured = true
+            restsOnSummary = true
             Task { @MainActor [weak self] in
                 guard let self, self.restoreGeneration == generation else { return }
                 self.scrollPosition.scrollTo(edge: .top)
@@ -858,7 +916,26 @@ final class ReaderPaneModel {
             // `deferRender`; this also retitles.)
             persistPosition(verse: 1, scrollOffset: 0)
             shownVerseIsMeasured = true
+            restsOnSummary = true
         }
+    }
+
+    /// Whether an offset restore goes to the row of the verse saved with it.
+    ///
+    /// Not a commentary's: its rows run to over 6,000 pt, so the place within one
+    /// matters (`checkRestoredRow`). Not to verse 1 in the plain rows: with
+    /// at most a title above it the offset is exact there, and the verse's row
+    /// would put the reader back at the top of the chapter.
+    private func restoresByVerse(_ verse: Int) -> Bool {
+        if interlinear != nil { return true }
+        return mode == .bible && hasRowPerVerse && verse > 1 && isInChapter(verse)
+    }
+
+    /// Whether the chapter has the verse saved with an offset. One it has not
+    /// says nothing about where the reader was, and the offset stands. A
+    /// commentary's record covers verses that have no row of their own.
+    private func isInChapter(_ verse: Int) -> Bool {
+        mode == .commentary || document.verses.contains { $0.number == verse }
     }
 
     /// Hands this pane `ref` to render the next time it appears, restoring
@@ -888,6 +965,11 @@ final class ReaderPaneModel {
     ///    or chapter start.** A bookmark added after picking John 3:16 would
     ///    otherwise open the commentary's John 3 at the offset it was left at in
     ///    whatever chapter it last showed.
+    ///  * **The summary is a place in the chapter the pane is showing**, so it
+    ///    gives way to an owed page turn, which is into another, and to any verse
+    ///    named after it, verse 1 included: the reference picker's verse 1 is the
+    ///    record. A verse also ends `restsOnSummary`, or the next redisplay would
+    ///    owe the summary again in its place.
     func deferRender(of ref: String?, restore: PaneRestore) {
         // Only a restore owed WITH a render counts. One on its own is
         // `showInCommentary`'s, and is consumed by the switch that follows it.
@@ -895,6 +977,7 @@ final class ReaderPaneModel {
         refToShow = ref
         // The chapter it names is being left.
         verseLanding = nil
+        restoredVerse = nil
         switch restore {
         case .chapterStart:
             pendingRestore = .chapterStart
@@ -905,8 +988,12 @@ final class ReaderPaneModel {
             defaults.set("0", forKey: scrollPositionKey)
             defaults.set("1", forKey: versePositionKey)
         case .verse(let verse) where verse > 1:
+            restsOnSummary = false
             pendingRestore = restore
         case .verse:
+            restsOnSummary = false
+            pendingRestore = owed == .chapterStart ? .chapterStart : restore
+        case .summary:
             pendingRestore = owed == .chapterStart ? .chapterStart : restore
         case .offset, .none:
             if case .offset? = owed {
@@ -1046,6 +1133,40 @@ final class ReaderPaneModel {
         UserDefaults.standard.set("\(verseLanding.verse)", forKey: versePositionKey)
     }
 
+    /// What a `.verse` load restores in this pane: `verse`, or the summary for a
+    /// pane at the summary of `ref` already. Such a load draws the same chapter
+    /// again, for another text size or a display toggle, and the position key it
+    /// read cannot say which of the two verse 1 was (`restsOnSummary`).
+    ///
+    /// An open landing's row counts before a row reported on the way to it.
+    ///
+    /// A pane that still owes this chapter at an offset goes on owing it. The
+    /// commentary does from every launch until it is shown, and has no rows to be
+    /// asked about: its verse alone put the reader past the summary, or at the top
+    /// of a record they were part-way down, for another text size chosen in the
+    /// Bible first. A verse picked in this chapter does not come this way
+    /// (`selectReference`).
+    func verseRestore(_ verse: Int, of ref: String?) -> PaneRestore {
+        if let refToShow, case .offset? = pendingRestore, let pendingRestore,
+           PSModuleController.createRefString(refToShow)
+               == PSModuleController.createRefString(ref) {
+            return pendingRestore
+        }
+        guard verse <= 1, let summaryRow,
+              (verseLanding?.row ?? restingRow) == summaryRow,
+              PSModuleController.createRefString(ref)
+                  == PSModuleController.createRefString(renderedRef)
+        else { return .verse(verse) }
+        return .summary
+    }
+
+    /// A route is about to name a verse in this pane: verse 1 is the record then,
+    /// and not the summary the pane may be at in the same chapter.
+    func leaveSummary() {
+        if verseLanding?.row == summaryRow { verseLanding = nil }
+        restsOnSummary = false
+    }
+
     /// The Read tab tapped while it is selected (`AppSession.tabBarSelection`):
     /// back to the top of this chapter.
     ///
@@ -1086,11 +1207,29 @@ final class ReaderPaneModel {
         verseToShow = 0
         lastScrollOffset = 0
         shownVerseIsMeasured = true
+        restsOnSummary = true
         // Also ends `offsetRestoreVerse`.
         persistPosition(verse: 1, scrollOffset: 0)
         withAnimation {
             scrollPosition.scrollTo(id: first, anchor: .top)
         }
+    }
+
+    /// The row of the chapter summary a commentary opens with: a first row with
+    /// text of its own, above the record for verse 1. Nil where there is none. A
+    /// Bible's first row is verse 1, or a title, where verse 1 lands anyway
+    /// (`rowID(containing:)`).
+    private var summaryRow: Int? {
+        guard let first = document.verses.first,
+              first.isIntro, first.hasVisibleText else { return nil }
+        return first.number
+    }
+
+    /// The row the pane is at, by what it last heard or was last told: the
+    /// summary's, or the one that displays `currentShownVerse`.
+    private var restingRow: Int {
+        if restsOnSummary, currentShownVerse <= 1, let summaryRow { return summaryRow }
+        return rowID(containing: max(1, currentShownVerse))
     }
 
     /// The id of the row that displays `verse`.
@@ -1117,7 +1256,9 @@ final class ReaderPaneModel {
     /// Only a row with no text of its own, which is a title and nothing else. A
     /// commentary's row 0 is the chapter summary, a record in its own right, and
     /// verse 1 keeps the record under it: "Show in Commentary" on verse 1 opens
-    /// on that one. And only verse 1 — the title is not part of any other verse.
+    /// on that one. A pane that is at the summary says so itself
+    /// (`restsOnSummary`). And only verse 1 — the title is not part of any other
+    /// verse.
     private func rowID(containing verse: Int) -> Int {
         if verse == 1, let first = document.verses.first,
            first.isIntro, !first.hasVisibleText {
@@ -1202,16 +1343,20 @@ final class ReaderPaneModel {
         // links in 30, with nothing of the pane's after the scroll. The scroll
         // view went from 4945 to 6251 to 1249 as it measured the new rows,
         // and stopped there. Asked again now, the row is one it has.
-        if var landing = verseLanding, landing.awaitsLayout,
+        //
+        // And every time the height changes after that. A lazy stack has only
+        // estimated the rows it has not laid out, and when it measures more of
+        // them it does not keep the row at the top. The scroll to the row is one
+        // thing that has it measure them. The app going to the background is
+        // another, and so is the first accessibility read of the page. MEASURED
+        // (iOS 27.3), with the row asked for a second time and never again:
+        //  * a verse picked in the commentary at the top of John 3 left Matthew
+        //    26 on its record for 47 where 57 was asked for, 6 times in 8;
+        //  * Numbers 7:60, a row per verse on an iPad, stood at the top after a
+        //    link or a launch and gave way to 24 at the first accessibility read,
+        //    in 2 runs of 9.
+        if var landing = verseLanding,
            sample.contentHeight != landing.contentHeightAtRequest {
-            // With the original words shown, every time the height changes. These
-            // rows run from about 200 pt to over 700, so a lazy stack that has
-            // laid out one screen of them is thousands of points out about the
-            // rest, and when it measures more it does not keep the row at the
-            // top. MEASURED (iOS 27.3): Genesis 1:28 restored at launch, then the
-            // first accessibility read of the page: 11942 pt of content became
-            // 15790, and the verse went 237 pt down and off its gutter.
-            landing.awaitsLayout = interlinear != nil
             landing.contentHeightAtRequest = sample.contentHeight
             verseLanding = landing
             Task { @MainActor [weak self] in
@@ -1227,6 +1372,15 @@ final class ReaderPaneModel {
                 // Landed. `lastScrollOffset` and the persisted key both already hold
                 // the target, so there is nothing to write.
                 outstandingOffsetRestore = nil
+                restoredVerse?.landedAt = .now
+                checkRestoredRow()
+                // Part-way down the summary, with verse 1 saved. The summary was
+                // the row at the top before the landing too, so it has nothing
+                // more to report, and a rotation would replay the offset: past
+                // the summary, which is half as tall in landscape.
+                if offsetRestoreVerse == 1, restingRow == summaryRow {
+                    shownVerseIsMeasured = true
+                }
                 return
             }
             if target > sample.maxOffset,
@@ -1235,6 +1389,7 @@ final class ReaderPaneModel {
                 // fewer rows). That IS the position now, so persist it — suppressing forever
                 // would stop saving the user's scrolls for the rest of the session.
                 outstandingOffsetRestore = nil
+                restoredVerse?.landedAt = .now
             } else {
                 // Still in flight. Every offset published between the request and the
                 // landing is the scroll view saying where it WAS, and persisting one
@@ -1242,6 +1397,15 @@ final class ReaderPaneModel {
                 return
             }
         }
+        // Pinned, just above; or a landing whose check fell in a size change
+        // (`checkRestoredRow`).
+        checkRestoredRow()
+        // At offset 0 the first row is the one at the top, whichever reported last.
+        // The Read tab's scroll to the top jumps there and back before it sets off
+        // (MEASURED, iOS 27.3: 2249, 0, 2249 in 6 ms, and then up to 0). The
+        // summary reports in the jump, so it has nothing to say on arriving, and
+        // the last word was from the record under it.
+        if normalized <= Self.scrollThreshold { restsOnSummary = true }
         // The two-point threshold matters: without it a sub-pixel geometry republish
         // counts as a scroll and rewrites the persisted position on every layout pass.
         guard abs(lastScrollOffset - normalized) > Self.scrollThreshold else { return }
@@ -1274,14 +1438,18 @@ final class ReaderPaneModel {
     /// rows of the same height, long after the landing last gave it cause to go.
     ///
     /// A finger and an animated scroll have a phase, and the status bar writes
-    /// the position; a plain `setContentOffset` has neither, which is how UIKit
-    /// may bring an element into view for VoiceOver. MEASURED (iOS 27.3,
+    /// the position; a plain `setContentOffset` has neither. Nothing is known to
+    /// scroll the reader that way: UIKit's own scrolls for accessibility, called
+    /// in the app, were reported as a finger's. MEASURED (iOS 27.3,
     /// Interlinear on, by calling it): left open, the landing took the new rows'
     /// height for a layout it had not seen and pulled the reader back to its
     /// verse, twice, and then saved its verse over the one on screen. The row
     /// comes out of the position with it, as a finger takes it out: SwiftUI goes
     /// back to a row the position names whenever the content changes height
     /// (from 7894 to 5794, with the landing closed and the row left in).
+    ///
+    /// A move that has new rows measured is still undone, in any layout, because
+    /// it cannot be told from the stack losing its place.
     ///
     /// A lazy stack's own search for the row must not be taken for one. MEASURED
     /// (iOS 27.3), at the first accessibility read of the page, seconds after
@@ -1310,6 +1478,7 @@ final class ReaderPaneModel {
     /// reader is is where the finger left it, not the verse that was asked for.
     func userBeganScrolling() {
         outstandingOffsetRestore = nil
+        restoredVerse = nil
         verseLanding = nil
     }
 
@@ -1321,6 +1490,7 @@ final class ReaderPaneModel {
     /// Not `userBeganScrolling()`: that releases an offset restore in flight
     /// as well, and the offset gate is a finger's to release.
     func systemScrollBegan() {
+        restoredVerse = nil
         verseLanding = nil
     }
 
@@ -1337,9 +1507,22 @@ final class ReaderPaneModel {
         // would let verse 0 through as "changed" forever (0 != 1) and rewrite the
         // position on every layout pass.
         let clamped = max(1, verse)
+        // Ahead of the suppression: the row need not report again once the size
+        // change is over, which is when the check is made.
+        restoredVerse?.shownRow = verse
         guard !isRestoringAfterTransition else { return }
         // As in `scrollOffsetChanged`: a chapter being left says nothing.
         guard refToShow == nil else { return }
+        // The top of a chapter just laid out, with a landing yet to ask for its
+        // row, is not a place the reader has been. Every launch with a row per
+        // verse saved verse 1 at offset 0 over the reader's place for 80 to 190 ms
+        // (MEASURED, iOS 27.3), and an app that ended then had lost it.
+        if let verseLanding, !verseLanding.isRequested, verseLanding.row != verse,
+           verse == document.verses.first?.number { return }
+        // Read off the RAW report, for the same reason: clamped, the summary and
+        // the record under it are both verse 1.
+        let wasOnSummary = restsOnSummary
+        restsOnSummary = summaryRow == verse
         // The view has said which row is at the top, so `currentShownVerse` is a
         // measurement from here on, whether or not this report changes it.
         //
@@ -1358,9 +1541,27 @@ final class ReaderPaneModel {
             // over the one the view had just reported.
             offsetRestoreVerse = nil
         }
-        guard clamped != currentShownVerse else { return }
+        checkRestoredRow()
+        guard clamped != currentShownVerse else {
+            // The same verse to the keys, and another row for a landing to settle.
+            if restsOnSummary != wasOnSummary { settleLandingAfterReports() }
+            return
+        }
         settleLandingAfterReports()
         persistPosition(verse: clamped, scrollOffset: lastScrollOffset)
+    }
+
+    /// A heading, or the space under a paragraph, is at the top of flowing text,
+    /// where no verse is. `verse` is the one next to it in the same paragraph.
+    ///
+    /// Only for a restore to know which paragraph it came to rest in
+    /// (`checkRestoredRow`). Without it Psalms 119, saved at 109, opened on 97 and
+    /// on 121 where the paragraph for 105 was nearer (MEASURED, iPad, iOS 27.3).
+    /// Not for the title or the keys, which name a verse the reader can see.
+    func gapAtTop(nextTo verse: Int, from surface: Int) {
+        guard surface == scrollSurface else { return }
+        restoredVerse?.shownRow = verse
+        checkRestoredRow()
     }
 
     /// Once the reports of a verse landing have been taken, saves the landing's
@@ -1395,6 +1596,92 @@ final class ReaderPaneModel {
         }
     }
 
+    /// Checks that an offset restore has come to rest in the row of the verse
+    /// saved with it, and goes to that row if it has not.
+    ///
+    /// The offset counts rows at heights the lazy stack has only estimated (see
+    /// `apply`), so it can name another row altogether. MEASURED (iOS 27.3, 20 pt),
+    /// at a relaunch: the commentary left at Matthew 26:57 opened on 69, and Luke
+    /// 1:57 on 26; flowing, Matthew 26:42 opened on 68. A right row keeps the
+    /// offset, which is what says where in it the reader was.
+    ///
+    /// Flowing text can be gone to only at the first verse of a paragraph, so what
+    /// counts there is whether that verse is nearer to the saved one than the verse
+    /// landed on. 57 starts one: a landing on 68, its last, goes back. From 67 a
+    /// landing on 69 is left where it is.
+    ///
+    /// In a hop, once the layout pass has made all of its reports. In one pass
+    /// Matthew 26 reported the rows for 47, 57 and then 69. And not before
+    /// something says the scroll view has left the top, where the first row
+    /// reports ahead of the scroll.
+    ///
+    /// Not during a size change, whose reports are not to be trusted. The reader
+    /// is laid out in steps at a launch, so one often falls just after the
+    /// landing: 10 checks of 104 did (MEASURED, flowing Psalms 119, iOS 27.3). It
+    /// is made when the size change ends, or at the next report.
+    ///
+    /// **The landing itself may never be reported.** Of the reports SwiftUI makes
+    /// in one frame the last can go missing. The commentary's Luke 1 then stood
+    /// 116 pt past its offset and hard against the left edge of the screen, in 3
+    /// launches of 4, because the offset had stayed in the position (see
+    /// `scroll(toOffset:)`). The row does report, and that is enough to ask for
+    /// the offset again. Once, so that rows measured differently each time cannot
+    /// keep it going.
+    private func checkRestoredRow() {
+        guard restoredVerse != nil, !isRowCheckQueued else { return }
+        isRowCheckQueued = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isRowCheckQueued = false
+            guard let restored = self.restoredVerse, !self.isRestoringAfterTransition
+            else { return }
+            let first = self.document.verses.first?.number
+            let offset = self.reportedSample?.offset ?? 0
+            guard offset > Self.scrollThreshold
+                    || (restored.shownRow ?? first) != first else { return }
+            if self.isRestoreOver {
+                self.restoredVerse = nil
+            } else if let verse = self.verseMissedByRestore {
+                self.apply(.verse(verse))
+            } else {
+                if restored.landedAt != nil, restored.shownRow != nil {
+                    // The view has said which row the offset came to rest in, if
+                    // only by confirming it, so a turn can go back to that row.
+                    self.shownVerseIsMeasured = true
+                }
+                guard let offset = self.outstandingOffsetRestore,
+                      !restored.isAskedAgain else { return }
+                self.restoredVerse?.isAskedAgain = true
+                // Out first: the position already holds this offset, and setting
+                // it to what it is asks nothing of the scroll view.
+                self.scrollPosition.isPositionedByUser = true
+                self.scroll(toOffset: offset)
+            }
+        }
+    }
+
+    /// Whether a restored offset landed too long ago for the reader to be where it
+    /// put them: see `closeLandingIfMovedAway`.
+    private var isRestoreOver: Bool {
+        guard let landedAt = restoredVerse?.landedAt else { return false }
+        return landedAt.duration(to: .now) > Self.landingSettleTime
+    }
+
+    /// The verse saved with an offset restore that has come to rest in another
+    /// row, or in flowing text further from the verse than its paragraph's first is
+    /// (`checkRestoredRow`). Nil where the offset is as good, or the view has not
+    /// said which row is at the top.
+    private var verseMissedByRestore: Int? {
+        guard let restored = restoredVerse, !isRestoreOver,
+              let shownRow = restored.shownRow else { return nil }
+        let row = rowID(containing: restored.verse)
+        let shown = max(1, shownRow)
+        let isMissed = hasRowPerVerse
+            ? rowID(containing: shown) != row
+            : abs(row - restored.verse) < abs(shown - restored.verse)
+        return isMissed ? restored.verse : nil
+    }
+
     /// Called by the view when a link in the chapter text is tapped.
     func handle(link: InlineLink) {
         route(link)
@@ -1407,26 +1694,14 @@ final class ReaderPaneModel {
     /// missing from them opens a popup that says so, because the number is all
     /// there is; here the word is worth showing without one.
     ///
-    /// **"Find all occurrences" is offered only for a number the KJV tags in this
-    /// verse.** The search is of the KJV's tags, and the KJV leaves the commonest
-    /// Hebrew words untagged: H3605, "all", is tagged in 24 verses and stands in
-    /// 4,241 of these. So a list can be a small part of the word's verses, and
-    /// two numbers are tagged nowhere. The verse tapped, at least, is in every
-    /// list offered. MEASURED: 370,544 of the 440,342 words with a number open on
-    /// one that is offered it.
+    /// "Find all occurrences" is offered for every one of them: the search goes by
+    /// these words as well as by the KJV's tags (`PSSearchEngine.runQuery`), so the
+    /// verse tapped is among the ones that have the number. The list stops at its
+    /// first 1,000 (`SearchModel.resultLimit`), which for the commonest words can be
+    /// short of it.
     func openInterlinearWord(_ word: InterlinearWord) {
         guard let script = interlinear?.script else { return }
         flashInterlinearWord(word.id)
-        // As the search reads them, from the verse's `lemmas`. Its word map has
-        // only the tags that stand on an English word, and leaves out 2,762 words
-        // whose verse the search does list. A Psalm's title is in its first
-        // verse's.
-        var tagged: Set<Substring> = []
-        if !word.strongs.isEmpty, let module = moduleName, let ref = renderedRef,
-           let lemmas = PSContentReader.shared
-               .lemmas(module: module, ref: ref)[max(1, word.verse)] {
-            tagged = Set(lemmas.split(separator: " "))
-        }
         workspace?.showStudyPopup(
             word: TappedOriginalWord(
                 word: word,
@@ -1439,7 +1714,7 @@ final class ReaderPaneModel {
                         ? BundledModules.strongsHebrew
                         : BundledModules.strongsGreek,
                     key: String(number.dropFirst()),
-                    allowsSearch: tagged.contains(number[...])
+                    allowsSearch: true
                 )
             }
         )
@@ -1682,7 +1957,8 @@ final class ReaderPaneModel {
     /// would let every transient rotation callback overwrite the saved position.
     ///
     /// **A height change replays the scroll offset; a width change re-anchors on
-    /// the verse.** The hook fires for both. Height alone re-wraps nothing, so the
+    /// the verse** — on its row, or on a commentary's summary for a pane that is
+    /// at it (`restingRow`). The hook fires for both. Height alone re-wraps nothing, so the
     /// offset still names the same text and is preserved exactly — which, for a
     /// scroll view the change did not move, is by asking nothing of it (see
     /// `scroll(toOffset:)`). A width change re-wraps every row, and the old
@@ -1748,6 +2024,14 @@ final class ReaderPaneModel {
         //    take for a move — unless the new width cannot reach it.
         let reanchorsOnVerse = widthChanged && hasRowPerVerse && shownVerseIsMeasured
             && outstandingOffsetRestore == nil && refToShow == nil
+        if reanchorsOnVerse, let verse = verseMissedByRestore {
+            // The turn came before a restored row had been checked, and the row to
+            // go back to is the one it was to be checked against. That makes it a
+            // landing, above.
+            apply(.verse(verse))
+            restoreAfterSizeChange(widthChanged: widthChanged)
+            return
+        }
         if reanchorsOnVerse {
             // As in `apply(.verse)`: the old width's offset is not evidence for
             // this position, and neither is a verse saved with it. Zeroed rather
@@ -1757,17 +2041,24 @@ final class ReaderPaneModel {
             // height-only step that follows would replay it.
             lastScrollOffset = 0
             offsetRestoreVerse = nil
+            // The first row lands on the 0 just set, which is no move, so
+            // nothing else would save it: as in `apply(.verse)`.
+            if restingRow == document.verses.first?.number {
+                persistPosition(verse: currentShownVerse, scrollOffset: 0)
+            }
         }
         // With the original words shown, asking once is not enough: these rows are
         // so tall and so unlike each other that the lazy stack loses the row when
         // it measures the rest of the chapter at the new width. So the verse is
         // landed on as a link's is, and asked for again until the reader moves.
+        // Plain rows were not seen to lose it: Numbers 7:43 on an iPad kept its
+        // place through three turns with the app left after each, 5 times in 5.
         if reanchorsOnVerse, interlinear != nil {
             let verse = max(1, currentShownVerse)
             restoreGeneration &+= 1
             let landing = VerseLanding(
                 verse: verse,
-                row: rowID(containing: verse),
+                row: restingRow,
                 generation: restoreGeneration,
                 contentHeightAtRequest: reportedSample?.contentHeight
             )
@@ -1795,11 +2086,17 @@ final class ReaderPaneModel {
         //
         // A positive offset is preserved exactly. Zero is different: `scrollTo(y: 0)`
         // bypasses the top content margin and paints verse 1 under the navigation bar,
-        // so an unknown/top position uses the verse target instead.
+        // so an unknown/top position uses the row the pane is at instead.
+        //
+        // Not in a pane that has no chapter yet, which is the commentary at every
+        // launch, when the bars settle. The scroll position keeps a row it has not
+        // got, and SwiftUI goes there when the rows arrive. MEASURED (iOS 27.3):
+        // left at the top of Genesis 1, the commentary opened after the next
+        // launch 830 pt down at 20 pt, in the record for verse 1, 3 launches in 3.
         let restoreOffset = outstandingOffsetRestore
             ?? (lastScrollOffset > 0 ? lastScrollOffset : nil)
-        let verseTarget = restoreOffset == nil
-            ? rowID(containing: max(1, currentShownVerse))
+        let verseTarget = restoreOffset == nil && !document.verses.isEmpty
+            ? restingRow
             : nil
         // Cleared unconditionally: a stale `verseToShow` would let a later
         // appearance scroll to a verse the user never asked for.
@@ -1817,7 +2114,37 @@ final class ReaderPaneModel {
             }
             guard self.sizeChangeGeneration == generation else { return }
             self.isRestoringAfterTransition = false
+            // A newer restore has its own hop still to come, and its own landing.
+            guard self.restoreGeneration == restore else { return }
+            if verseTarget != nil { self.saveSettledOffset() }
+            // The check on a restored row waited for this. Not where the scroll view
+            // has still to go to the offset: the row last reported is not the one it
+            // will come to rest in, and that one's report has the check made.
+            if let restoreOffset, let sample = self.reportedSample,
+               self.has(sample, reached: restoreOffset) {
+                if self.outstandingOffsetRestore != nil {
+                    // It landed unheard, and will not say so again.
+                    self.outstandingOffsetRestore = nil
+                    self.restoredVerse?.landedAt = .now
+                }
+                self.checkRestoredRow()
+            }
         }
+    }
+
+    /// Saves the offset a size change's own scroll to a row has left the scroll
+    /// view at, which it may have reached while its reports were being dropped.
+    /// Where it has still to move, that is reported and saved as ever.
+    ///
+    /// MEASURED (iPad, iOS 27.3): the commentary at its record for Genesis 1:1,
+    /// turned to landscape and back, kept landscape's 183 pt saved where the
+    /// record stood at 246, and the next launch opened inside the summary.
+    private func saveSettledOffset() {
+        guard let reportedSample, refToShow == nil else { return }
+        let offset = max(0, reportedSample.offset)
+        guard abs(offset - lastScrollOffset) > Self.scrollThreshold else { return }
+        lastScrollOffset = offset
+        persistPosition(verse: currentShownVerse, scrollOffset: offset)
     }
 
     /// Saves where the scroll view is as a size change re-issues a verse
@@ -1836,9 +2163,10 @@ final class ReaderPaneModel {
     private func settleLandingPosition(_ landing: VerseLanding) {
         guard let reportedSample else { return }
         let offset = max(0, reportedSample.offset)
-        let reportedInRow = rowID(containing: currentShownVerse) == landing.row
+        let reportedInRow = restingRow == landing.row
         guard !reportedInRow
             || abs(offset - lastScrollOffset) > Self.scrollThreshold else { return }
+        if !reportedInRow { restsOnSummary = landing.row == summaryRow }
         lastScrollOffset = offset
         persistPosition(
             verse: reportedInRow ? currentShownVerse : landing.verse,
@@ -2080,7 +2408,8 @@ final class ReadingWorkspaceModel {
         commentary.refreshForModuleChange()
 
         let lastRef = PSModuleController.getCurrentBibleRef()
-        // Always the scroll offset. A `sword://` launch needs nothing else here:
+        // Always the place that was saved, by its offset or by its verse as
+        // `ReaderPaneModel.apply` decides. A `sword://` launch needs nothing else here:
         // `RootView` runs `start()` and THEN `replayPendingURL()`, whose `open(_:)`
         // persists the URL's ref and verse and posts `.redisplayPrimaryBible`, so a
         // `.verse` re-render lands immediately after this one. `lastOpenedURL` is
@@ -2189,12 +2518,14 @@ final class ReadingWorkspaceModel {
 
         switch position {
         case .scroll:
-            if let scroll = defaults.string(forKey: "bibleScrollPosition") {
-                bibleRestore = .offset(CGFloat((scroll as NSString).doubleValue))
+            // An absent offset is the top, and goes with the verse saved like any
+            // other: on a new install a verse can be picked before the pane it is
+            // also for has ever scrolled.
+            let offset = { (key: String) in
+                CGFloat(((defaults.string(forKey: key) ?? "0") as NSString).doubleValue)
             }
-            if let scroll = defaults.string(forKey: "commentaryScrollPosition") {
-                commentaryRestore = .offset(CGFloat((scroll as NSString).doubleValue))
-            }
+            bibleRestore = .offset(offset("bibleScrollPosition"))
+            commentaryRestore = .offset(offset("commentaryScrollPosition"))
         case .verse:
             if let verse = versePosition {
                 bibleRestore = .verse((verse as NSString).integerValue)
@@ -2202,7 +2533,9 @@ final class ReadingWorkspaceModel {
             }
             versePosition = defaults.string(forKey: Defaults.commentaryVersePosition)
             if let verse = versePosition {
-                commentaryRestore = .verse((verse as NSString).integerValue)
+                commentaryRestore = commentary.verseRestore(
+                    (verse as NSString).integerValue, of: ref
+                )
                 commentary.setVerseToShow((verse as NSString).integerValue)
             }
         case .none:
@@ -2338,6 +2671,8 @@ final class ReadingWorkspaceModel {
                 restore: .none
             )
         }
+        // After that render, which leaves the pane at the top of the chapter.
+        pane.leaveSummary()
     }
 
     /// A font or font-size change (`resetBibleAndCommentaryView`, posted by
