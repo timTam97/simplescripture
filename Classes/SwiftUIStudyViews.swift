@@ -370,7 +370,8 @@ private struct OriginalWordHeader: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel { _ in
             Text(verbatim: place)
-            InterlinearSpokenWord(word: word, script: tapped.script)
+            InterlinearSpokenWord(original: word.original, gloss: word.gloss,
+                                  script: tapped.script)
             if let parsing = word.parsing {
                 Text(verbatim: parsing.description)
             }

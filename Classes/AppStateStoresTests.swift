@@ -1909,6 +1909,8 @@ final class AppStateStoresTests: XCTestCase {
         )
         result.strongsMarks = [11..<16]
         result.strongsHeadings = [PSMarkedText(text: "A Psalm", marks: [0..<7])]
+        let word = FoundOriginalWord(original: "כָּל־", gloss: "all", script: .hebrew)
+        result.originalWords = [word]
 
         model.setResults([result])
 
@@ -1918,6 +1920,7 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(model.results.first?.strongsMarks, [11..<16])
         XCTAssertEqual(model.results.first?.strongsHeadings,
                        [PSMarkedText(text: "A Psalm", marks: [0..<7])])
+        XCTAssertEqual(model.results.first?.originalWords, [word])
     }
 
     /// A SECOND "Find all occurrences" must run the new term, not re-show the
@@ -3536,6 +3539,48 @@ final class AppStateStoresTests: XCTestCase {
         let bare = try row("John 14:6", "G9999")
         XCTAssertFalse(bare.isMarkedByStrongs)
         XCTAssertEqual(bare.highlightTerms(orQuery: []), [])
+        // It has the original words it was found by instead, which make it a
+        // Strong's row like the others.
+        let original = SearchResultRow(reference: "Genesis 2:4", text: strongsRow.text,
+                                       originalWords: [FoundOriginalWord(
+                                           original: "כָּל־", gloss: "all", script: .hebrew)])
+        XCTAssertTrue(original.isMarkedByStrongs)
+        XCTAssertEqual(original.highlightTerms(orQuery: query), [])
+    }
+
+    /// The original words of a row whose verse has no word of the KJV to mark:
+    /// each once, with its gloss.
+    @MainActor
+    func testARowsOriginalWordsAreEachShownOnceWithTheirGloss() {
+        func word(_ original: String, _ gloss: String,
+                  _ script: InterlinearChapter.Script = .hebrew) -> FoundOriginalWord {
+            FoundOriginalWord(original: original, gloss: gloss, script: script)
+        }
+        // The same letters with the same gloss are one word, whatever its accents.
+        // Another gloss is another word, and so is another form.
+        let words = PSSearchEngine.distinctWords([
+            word("כָּל־", "all"), word("כֹּ֖ל", "all"), word("כָּל־", "every"),
+            word("וְכָל־", "and all"), word("כָּל־", "all"),
+        ])
+        XCTAssertEqual(words, [word("כָּל־", "all"), word("כָּל־", "every"), word("וְכָל־", "and all")])
+        // The stops of the verse are left behind. A maqaf is part of the word, and
+        // so is the mark of a Greek elision.
+        XCTAssertEqual(
+            PSSearchEngine.distinctWords([
+                word("הָאָֽרֶץ׃", "the earth"), word("אֲלֵהֶ֥ם ׀", "to them"),
+                word("μου·", "of me", .greek), word("Θεός,", "God", .greek),
+                word("θεὸς", "God", .greek), word("ἀλλ᾽", "but", .greek),
+            ]).map(\.original),
+            ["הָאָֽרֶץ", "אֲלֵהֶ֥ם", "μου", "Θεός", "ἀλλ᾽"]
+        )
+
+        let line = SearchOriginalWordsText.make([
+            word("אֶת־", "<obj.>"), word("וְכָל־", "[are] to all"), word("μου", "", .greek),
+        ])
+        // Each word is isolated, and only the angle brackets go, as in the reader.
+        XCTAssertEqual(String(line.characters),
+                       "\u{2068}אֶת־\u{2069} \u{B7} obj.; \u{2068}וְכָל־\u{2069} \u{B7} [are] to all; "
+                           + "\u{2068}μου\u{2069}")
     }
 
     /// One verse found is "1 Result".

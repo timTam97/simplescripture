@@ -408,23 +408,31 @@ struct SearchResultRow: Identifiable, Equatable {
     /// thread, so the row's body reads no store. Empty for a text search, and
     /// for a row restored from the saved history until the search runs again.
     let strongsMarks: [Range<Int>]
-    /// The verse's title, with its marks, when the number tags a word of it: a
-    /// Psalm's, which `text` does not have. The row shows it above the verse.
+    /// The verse's title, with its marks, when the number tags a word of it or one
+    /// of `originalWords` is in it: a Psalm's, which `text` does not have. The row
+    /// shows it above the verse.
     let strongsHeadings: [PSMarkedText]
+    /// The original words that carry the number, for a row with no word of the KJV
+    /// to mark (`PSSearchResult.originalWords`). The row shows them under the verse.
+    /// Empty for a row restored from the saved history, as its marks are.
+    let originalWords: [FoundOriginalWord]
 
     init(reference: String,
          text: String?,
          strongsMarks: [Range<Int>] = [],
-         strongsHeadings: [PSMarkedText] = []) {
+         strongsHeadings: [PSMarkedText] = [],
+         originalWords: [FoundOriginalWord] = []) {
         self.reference = reference
         self.text = text
         self.strongsMarks = strongsMarks
         self.strongsHeadings = strongsHeadings
+        self.originalWords = originalWords
     }
 
-    /// Whether a Strong's search marked this row.
+    /// Whether a Strong's search marked this row, or showed the original words it
+    /// found it by.
     var isMarkedByStrongs: Bool {
-        !strongsMarks.isEmpty || !strongsHeadings.isEmpty
+        !strongsMarks.isEmpty || !strongsHeadings.isEmpty || !originalWords.isEmpty
     }
 
     /// The terms this row marks: the query's, unless a Strong's search marked
@@ -1007,7 +1015,8 @@ final class SearchModel {
                 reference: $0.reference,
                 text: $0.fullText,
                 strongsMarks: $0.strongsMarks,
-                strongsHeadings: $0.strongsHeadings
+                strongsHeadings: $0.strongsHeadings,
+                originalWords: $0.originalWords
             )
         }
     }

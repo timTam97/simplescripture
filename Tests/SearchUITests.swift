@@ -430,6 +430,32 @@ final class SearchUITests: SimpleScriptureUITestCase {
                       "The row for Psalms 3:1 lost its verse: \"\(row.label)\".")
     }
 
+    /// A Strong's search lists the verses whose original words have the number,
+    /// tagged in the KJV or not, and says in the row which word it was. H8674,
+    /// Tattenai, is tagged nowhere and used to find nothing (issue #51).
+    @MainActor
+    func testAStrongsSearchListsVersesTheKJVDoesNotTag() throws {
+        relaunch(versePerLine: true, strongs: "strongsInvisiblePreference_KJV", arguments: [])
+        _ = search(for: "H8674")
+        turnOnStrongsSearch()
+
+        XCTAssertTrue(app.staticTexts["4 Results"].waitForExistence(timeout: 15),
+                      "H8674 does not list its four verses.")
+        let row = app.buttons["search.result.Ezra 5:6"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "H8674 lists no Ezra 5:6.")
+        XCTAssertTrue(row.label.contains("The copy of the letter that Tatnai"), row.label)
+        XCTAssertTrue(row.label.contains("Tattenai"),
+                      "The row does not show the word it was found by: \"\(row.label)\".")
+
+        // The keyboard may cover the later rows.
+        app.typeText("\n")
+        row.tap()
+        XCTAssertTrue(app.buttons["reading.reference-picker"]
+            .wait(for: \.label, toEqual: "Ezra 5", timeout: 10))
+        XCTAssertEqual(try verseAtTheTopOfTheReader()?.verse, 6,
+                       "The result did not open on its verse.")
+    }
+
     // MARK: - Helpers
 
     /// Relaunches with the KJV's Strong's numbers showing, or, with `strongs`,
