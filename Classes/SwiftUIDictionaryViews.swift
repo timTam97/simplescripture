@@ -320,10 +320,7 @@ private struct DictionaryEntries: View {
 
         ForEach(dictionary.currentSections ?? []) { section in
             Section {
-                ForEach(section.rows) { row in
-                    DictionaryRow(row: row, dictionary: dictionary)
-                        .columnMargin(isThere: hasMargin)
-                }
+                DictionaryRows(rows: section.rows, dictionary: dictionary, hasMargin: hasMargin)
             } header: {
                 if !section.name.isEmpty {
                     HStack(spacing: 8) {
@@ -372,10 +369,7 @@ private struct DictionarySearchResults: View {
         }
         ForEach(dictionary.results) { group in
             Section {
-                ForEach(group.rows) { row in
-                    DictionaryRow(row: row, dictionary: dictionary)
-                        .columnMargin(isThere: pushesPages)
-                }
+                DictionaryRows(rows: group.rows, dictionary: dictionary, hasMargin: pushesPages)
             } header: {
                 HeadingLine(title: DictionaryTab(module: group.module)?.title ?? "") {
                     Text(group.total > group.rows.count
@@ -420,20 +414,15 @@ private struct DictionarySavedWords: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(dictionary.saved) { row in
-                    DictionaryRow(row: row, dictionary: dictionary)
-                        .columnMargin(isThere: pushesPages)
-                }
+                DictionaryRows(rows: dictionary.saved, dictionary: dictionary, hasMargin: pushesPages)
             } header: {
                 Text("DictionarySavedTitle")
                     .pinnedHeader(hasMargin: pushesPages)
             }
             if !dictionary.recent.isEmpty {
                 Section {
-                    ForEach(dictionary.recent) { row in
-                        DictionaryRow(row: row, dictionary: dictionary, isRecent: true)
-                            .columnMargin(isThere: pushesPages)
-                    }
+                    DictionaryRows(rows: dictionary.recent, dictionary: dictionary,
+                                   hasMargin: pushesPages, isRecent: true)
                 } header: {
                     HeadingLine(title: "DictionaryRecentTitle") {
                         Button("DictionaryClearRecent") {
@@ -449,46 +438,71 @@ private struct DictionarySavedWords: View {
     }
 }
 
-private struct DictionaryRow: View {
-    let row: LexiconRow
+/// The rows of a section.
+///
+/// The kind of row is chosen HERE, around all of them, and never inside one. A row
+/// that is an `if` can be any number of rows, so a `List` builds every one to count
+/// them before it draws any: 8,674 for Hebrew, with the app standing still
+/// meanwhile (measured, iOS 27.3). Pinned by
+/// `testALongListTakesNoLongerToShowThanAShortOne`.
+private struct DictionaryRows: View {
+    let rows: [LexiconRow]
     let dictionary: DictionaryModel
-    /// One of the words read, which can be taken off that list.
+    let hasMargin: Bool
+    /// The words read, each of which can be taken off that list.
     var isRecent = false
 
     @Environment(\.pushesPages) private var pushesPages
 
     var body: some View {
-        Group {
-            if pushesPages {
+        if pushesPages {
+            ForEach(rows) { row in
                 // `NavigationLink(value:)`, NOT the destination-closure form: a
                 // `@ViewBuilder` destination is built when the ROW is realized,
                 // which would read and inflate an entry for every row scrolled past.
                 NavigationLink(value: row.id) {
                     LexiconRowLabel(row: row)
                 }
-            } else {
+                .modifier(DictionaryRowActions(row: row, dictionary: dictionary, isRecent: isRecent))
+                .columnMargin(isThere: hasMargin)
+            }
+        } else {
+            ForEach(rows) { row in
                 // The list's selection opens it. A link would draw a chevron.
                 LexiconRowLabel(row: row)
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isButton)
+                    .modifier(DictionaryRowActions(row: row, dictionary: dictionary, isRecent: isRecent))
+                    .columnMargin(isThere: hasMargin)
             }
         }
-        .accessibilityLabel(Text(row.spoken))
-        .accessibilityIdentifier("dictionary.row.\(row.id.reference)")
-        .swipeActions(edge: .trailing) {
-            saveButton.tint(.orange)
-            if isRecent {
-                Button("DictionaryRemoveRecent", systemImage: "trash", role: .destructive) {
-                    dictionary.removeRecent(row.id)
+    }
+}
+
+/// What a row is called and what can be done with it.
+private struct DictionaryRowActions: ViewModifier {
+    let row: LexiconRow
+    let dictionary: DictionaryModel
+    let isRecent: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityLabel(Text(row.spoken))
+            .accessibilityIdentifier("dictionary.row.\(row.id.reference)")
+            .swipeActions(edge: .trailing) {
+                saveButton.tint(.orange)
+                if isRecent {
+                    Button("DictionaryRemoveRecent", systemImage: "trash", role: .destructive) {
+                        dictionary.removeRecent(row.id)
+                    }
                 }
             }
-        }
-        .contextMenu {
-            saveButton
-            Button("DictionaryCopy", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = dictionary.entry(row.id)?.copied
+            .contextMenu {
+                saveButton
+                Button("DictionaryCopy", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = dictionary.entry(row.id)?.copied
+                }
             }
-        }
     }
 
     private var saveButton: some View {

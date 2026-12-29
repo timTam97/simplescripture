@@ -6,6 +6,8 @@
 //  shows, an entry's page, and how the reader opens one.
 //
 
+import SwiftUI
+import UIKit
 import XCTest
 @testable import SimpleScripture
 
@@ -59,6 +61,17 @@ final class DictionaryModelTests: XCTestCase {
         XCTAssertNil(chosen, "Opening the Dictionary chose a lexicon.")
         try await wait(for: { model.currentSections != nil }, "The Greek list was not read.")
         XCTAssertEqual(model.currentSections?.first?.name, "Alpha")
+    }
+
+    /// Read at the press, the list was empty for a few frames each first time.
+    func testEveryListIsReadBeforeItIsPressed() async throws {
+        let model = makeModel()
+        model.appear()
+        try await wait(for: { model.sections.count == 3 }, "The other lists were not read.")
+        for (tab, rows) in [(DictionaryTab.hebrew, 8_674), (.grammar, 1_526), (.greek, 5_523)] {
+            model.select(tab)
+            XCTAssertEqual(model.currentSections?.reduce(0) { $0 + $1.rows.count }, rows, tab.rawValue)
+        }
     }
 
     func testTheLexiconChosenIsTheOneItNextOpensOn() async throws {
@@ -332,5 +345,51 @@ final class DictionaryModelTests: XCTestCase {
                                         allowsSearch: false).lexiconEntry)
         XCTAssertEqual(PSInfoPopupContent.lexiconEntry(module: verb.module, key: verb.key,
                                                        allowsSearch: false)?.lexiconEntry, verb)
+    }
+
+    // MARK: - On screen
+
+    /// A `List` that cannot tell how many rows it has builds every one of them before
+    /// it draws any. The press of the switch then hung the app: Greek after Hebrew took
+    /// the main thread over 20 times as long as the ★ list, where it takes 3 times.
+    /// Saving a word built every row again.
+    ///
+    /// The list being left counts as well, which is why Greek is timed coming from
+    /// Hebrew and the ★ list from Grammar, the shortest of the three. Against a short
+    /// list and in the thread's own time, so that neither the machine nor what else it
+    /// is doing matters.
+    func testALongListTakesNoLongerToShowThanAShortOne() async throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = makeModel()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: DictionaryView(
+            dictionary: model, settings: SettingsModel(), section: .constant(.dictionary),
+            findAllOccurrences: { _ in }))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1))
+
+        /// The milliseconds of the main thread that an action and the drawing after it take.
+        func cost(of action: () -> Void) async throws -> Double {
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            action()
+            try await Task.sleep(for: .milliseconds(500))
+            return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e6
+        }
+        var long = Double.infinity, short = Double.infinity, saving = Double.infinity
+        for _ in 0..<3 {
+            _ = try await cost(of: { model.select(.hebrew) })
+            long = min(long, try await cost(of: { model.select(.greek) }))
+            XCTAssertNotNil(model.currentSections, "Greek was not on screen to be timed.")
+            saving = min(saving, try await cost(of: { model.setSaved(true, agape) }))
+            _ = try await cost(of: { model.setSaved(false, agape) })
+            _ = try await cost(of: { model.select(.grammar) })
+            short = min(short, try await cost(of: { model.select(.saved) }))
+        }
+        XCTAssertLessThan(long, short * 8,
+                          "Greek took the main thread \(long) ms, the ★ list \(short) ms.")
+        XCTAssertLessThan(saving, short,
+                          "Saving a word in Greek took \(saving) ms, showing the ★ list \(short) ms.")
     }
 }
