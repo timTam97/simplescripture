@@ -38,6 +38,20 @@ final class PSLexiconTextTests: XCTestCase {
         try XCTUnwrap(PSContentStore.shared?.dictEntry(module: module, key: key), key)
     }
 
+    /// The entries as the app has them, with the store's mistakes put right.
+    private static var readShown: [String: [Entry]] = [:]
+
+    private func shownEntries(_ module: String) throws -> [Entry] {
+        if let entries = Self.readShown[module] { return entries }
+        let shown = try entries(module).map { Entry(key: $0.key, html: try shownEntry(module, $0.key)) }
+        Self.readShown[module] = shown
+        return shown
+    }
+
+    private func shownEntry(_ module: String, _ key: String) throws -> String {
+        try XCTUnwrap(PSContentReader.entry(module: module, key: key), key)
+    }
+
     private func repairedGrammar(_ key: String) throws -> String {
         repaired(try entry("Robinson", key))
     }
@@ -52,7 +66,7 @@ final class PSLexiconTextTests: XCTestCase {
         text.range(of: pattern, options: .regularExpression) != nil
     }
 
-    // MARK: - Hebrew transliterations
+    // MARK: - Hebrew
 
     /// Every accented omega stands for a Sin, and nothing else in an entry changes.
     func testEverySinIsWrittenAsOne() throws {
@@ -76,6 +90,13 @@ final class PSLexiconTextTests: XCTestCase {
         let entry = try XCTUnwrap(reader.dictionaryEntry(module: "StrongsRealHebrew", key: "07761"))
         XCTAssertEqual(PSInfoPopupContent.parseStrongsLexeme(fromRenderedEntry: entry).transliteration,
                        "śûm")
+    }
+
+    /// The module's braces are commas (`HebrewLexiconCommas`), in 6,473 entries.
+    func testNoHebrewEntryIsShownWithABrace() throws {
+        let isBraced = { (html: String) in html.contains("{") || html.contains("}") }
+        XCTAssertEqual(try entries("StrongsRealHebrew").filter { isBraced($0.html) }.count, 6_473)
+        XCTAssertEqual(try shownEntries("StrongsRealHebrew").filter { isBraced($0.html) }.map(\.key), [])
     }
 
     // MARK: - Greek
@@ -264,7 +285,7 @@ final class PSLexiconTextTests: XCTestCase {
             ("StrongsRealGreek", 5_624, 101, 95),
             ("StrongsRealHebrew", 8_674, 0, 1),
         ] {
-            let all = try entries(module)
+            let all = try shownEntries(module)
             XCTAssertEqual(all.count, count, module)
 
             var wrong: [String] = [], backslashes: [String] = []
@@ -298,7 +319,7 @@ final class PSLexiconTextTests: XCTestCase {
 
     func testStrongsDefinitionsWordForWord() throws {
         func definition(_ module: String, _ key: String) throws -> String {
-            PSLexiconText.definition(ofStrongsEntry: try entry(module, key))
+            PSLexiconText.definition(ofStrongsEntry: try shownEntry(module, key))
         }
         XCTAssertEqual(
             try definition("StrongsRealGreek", "00026"),
@@ -338,7 +359,7 @@ final class PSLexiconTextTests: XCTestCase {
         ] {
             var wrong: [String] = []
             var missing = 0, withComma = 0
-            for entry in try entries(module) {
+            for entry in try shownEntries(module) {
                 guard let text = PSLexiconText.pronunciation(ofStrongsEntry: entry.html) else {
                     missing += 1
                     continue
@@ -350,7 +371,7 @@ final class PSLexiconTextTests: XCTestCase {
             }
             XCTAssertEqual(wrong, [], module)
             XCTAssertEqual(missing, none, "\(module): entries with no pronunciation")
-            XCTAssertEqual(withComma, several, "\(module): entries with a comma for a brace")
+            XCTAssertEqual(withComma, several, "\(module): entries with more than one")
         }
     }
 
@@ -372,21 +393,15 @@ final class PSLexiconTextTests: XCTestCase {
             ("StrongsRealHebrew", "06220", "ash-vawth'"),
         ] {
             XCTAssertEqual(
-                PSLexiconText.pronunciation(ofStrongsEntry: try entry(module, key)), expected, key)
+                PSLexiconText.pronunciation(ofStrongsEntry: try shownEntry(module, key)), expected, key)
         }
-        // An entry whose braces were turned to commas before this saw it.
-        XCTAssertEqual(
-            PSLexiconText.pronunciation(ofStrongsEntry: try entry("StrongsRealHebrew", "00157")
-                .replacingOccurrences(of: "{aw-hab'}", with: "aw-hab',")),
-            "aw-hab', aw-habe'"
-        )
     }
 
     // MARK: - Copying
 
     func testEveryDefinitionCopiesAsTidyText() throws {
         for module in ["StrongsRealGreek", "StrongsRealHebrew"] {
-            let wrong = try entries(module).filter { entry in
+            let wrong = try shownEntries(module).filter { entry in
                 let text = PSLexiconText.plainText(
                     of: PSLexiconText.definition(ofStrongsEntry: entry.html))
                 return text.isEmpty
@@ -399,7 +414,7 @@ final class PSLexiconTextTests: XCTestCase {
     func testPlainTextWordForWord() throws {
         func text(_ module: String, _ key: String) throws -> String {
             PSLexiconText.plainText(
-                of: PSLexiconText.definition(ofStrongsEntry: try entry(module, key)))
+                of: PSLexiconText.definition(ofStrongsEntry: try shownEntry(module, key)))
         }
         XCTAssertEqual(
             try text("StrongsRealGreek", "00730"),

@@ -148,18 +148,10 @@ enum PSLexiconText {
         )
     }
 
-    /// How a Strong's entry says its word is pronounced, with a comma between two
-    /// pronunciations where the module has braces: `{aw-hab'} aw-habe'` is "aw-hab',
-    /// aw-habe'". Nil where `definition(ofStrongsEntry:)` changes nothing.
+    /// How a Strong's entry says its word is pronounced. Nil where
+    /// `definition(ofStrongsEntry:)` changes nothing.
     static func pronunciation(ofStrongsEntry html: String) -> String? {
-        guard let parts = strongsParts(of: html) else { return nil }
-        // The comma goes after a bracket that closes with the brace:
-        // `{yek-ol-yaw'(-hoo}) yek-ee-leh-yaw'`.
-        return plainText(of: parts.pronunciation).replacingOccurrences(
-            of: #"\{([^}]*)\}(\)*)"#,
-            with: "$1$2,",
-            options: .regularExpression
-        )
+        strongsParts(of: html).map { plainText(of: $0.pronunciation) }
     }
 
     /// Everything up to the end of the first pronunciation and the breaks after it.
