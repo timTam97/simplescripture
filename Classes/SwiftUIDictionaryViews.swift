@@ -76,6 +76,7 @@ struct DictionaryView: View {
                         // would be the old one's, scrolled as that was.
                         .navigationDestination(for: LexiconEntryID.self) { page($0).id($0) }
                 }
+                .id(dictionary.searchesEnded)
             }
         }
         .onAppear { dictionary.appear() }

@@ -80,6 +80,9 @@ final class DictionaryModel {
     var showsResults: Bool { hasQuery && !resultsQuery.isEmpty }
     /// The system's search field has the bar, on an iPhone.
     var isSearchPresented = false
+    /// The searches that were ended from outside the Dictionary: the identity of the
+    /// iPhone's navigation stack (`open(_:)`).
+    private(set) var searchesEnded = 0
     /// A search is running or waiting for the typing to stop, so an empty
     /// `results` says nothing yet.
     private(set) var isSearching = false
@@ -226,7 +229,14 @@ final class DictionaryModel {
         // last chosen would take the place of this entry's.
         appear()
         query = ""
-        isSearchPresented = false
+        if isSearchPresented {
+            isSearchPresented = false
+            // With a new stack. The old one is off screen and about to have a page
+            // over its list. Left with its field focused and no software keyboard
+            // drawn, as with a hardware one, it did not end its search: Back came to
+            // the list with the field empty and focused, 6 times in 6 (iOS 27.3).
+            searchesEnded += 1
+        }
         if let tab = DictionaryTab(module: id.module) { select(tab) }
         path = [id]
         scrollTarget = id

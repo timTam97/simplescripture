@@ -280,6 +280,11 @@ final class DictionaryModelTests: XCTestCase {
         XCTAssertEqual(model.scrollTarget, god)
         model.didScrollToTarget()
         XCTAssertNil(model.scrollTarget)
+        // The search ended with the navigation stack it was in. With none to end,
+        // the list keeps its place.
+        XCTAssertEqual(model.searchesEnded, 1)
+        model.open(agape)
+        XCTAssertEqual(model.searchesEnded, 1)
 
         // Opened before the Dictionary has been on screen, it stays open when it is.
         chosen = nil
