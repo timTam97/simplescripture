@@ -507,8 +507,8 @@ final class ReaderPaneModel {
         /// other height has laid out rows the request may not have seen.
         var contentHeightAtRequest: CGFloat?
         /// Whether the row is still to be asked for again once the new rows
-        /// have been laid out. Once per landing, except with the original words
-        /// shown (`scrollOffsetChanged`).
+        /// have been laid out. Once per landing after it was first asked for,
+        /// except with the original words shown (`scrollOffsetChanged`).
         var awaitsLayout = true
         /// Whether the row has been handed to the scroll view. Until then the
         /// position holds what was there before, which says nothing about the
@@ -1336,7 +1336,13 @@ final class ReaderPaneModel {
             // top. MEASURED (iOS 27.3): Genesis 1:28 restored at launch, then the
             // first accessibility read of the page: 11942 pt of content became
             // 15790, and the verse went 237 pt down and off its gutter.
-            landing.awaitsLayout = interlinear != nil
+            //
+            // Otherwise once, and a report from before the row was first asked for
+            // is not that once: the scroll itself has the stack measure the rows it
+            // passes, and that is what moves them. MEASURED (iOS 27.3, 20 pt): a
+            // verse picked in the commentary at the top of John 3 left Matthew 26
+            // on its record for 47 where 57 was asked for, 6 times in 8.
+            landing.awaitsLayout = interlinear != nil || !landing.isRequested
             landing.contentHeightAtRequest = sample.contentHeight
             verseLanding = landing
             Task { @MainActor [weak self] in

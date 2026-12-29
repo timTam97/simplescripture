@@ -6717,6 +6717,54 @@ final class AppStateStoresTests: XCTestCase {
                        "The link's verse was asked for again over a finger.")
     }
 
+    /// A report of the new rows that comes BEFORE the row is first asked for does
+    /// not stand for the one after it.
+    ///
+    /// A pane that has a scroll view lays the new chapter out before the hop that
+    /// scrolls it. The scroll then has the lazy stack measure the rows it passes,
+    /// and that moves the row. MEASURED (iOS 27.3, iPhone, 20 pt, MHCC): with the
+    /// second request spent ahead of the first, a pick of Matthew 26:57 from the
+    /// top of John 3 rested on the record for 47, 6 times in 8.
+    ///
+    /// Fails with `awaitsLayout` cleared whether or not the row has been asked for.
+    @MainActor
+    func testAReportBeforeTheRowIsAskedForDoesNotUseUpTheSecondRequest() async {
+        await withReadingKeysPutBack { _ in
+            let hop = { for _ in 0..<10 { await Task.yield() } }
+            let pane = ReaderPaneModel(mode: .commentary)
+            pane.versePerLine = true
+            pane.document = ChapterDocument(
+                verses: [1, 14, 47, 57, 69].map { ChapterVerse(number: $0) }
+            )
+            @MainActor func report(_ offset: CGFloat, height: CGFloat) {
+                pane.scrollOffsetChanged(
+                    ReaderScrollSample(offset: offset, contentHeight: height,
+                                       containerHeight: 675),
+                    from: pane.scrollSurface
+                )
+            }
+            pane.scrollToVerse(57)
+            report(0, height: 29459)
+            report(0, height: 15079)
+            await hop()
+            XCTAssertEqual(targetRow(of: pane), 57)
+
+            var asked = pane.scrollPosition
+            report(12173, height: 14694)
+            await hop()
+            XCTAssertNotEqual(pane.scrollPosition, asked,
+                              "The rows moved as the scroll measured them, and the "
+                                  + "record was not asked for again.")
+            XCTAssertEqual(targetRow(of: pane), 57)
+
+            // Once, still.
+            asked = pane.scrollPosition
+            report(12270, height: 14582)
+            await hop()
+            XCTAssertEqual(pane.scrollPosition, asked)
+        }
+    }
+
     /// A scroll the pane deferred is dropped when a newer restore is applied
     /// before it runs.
     ///
