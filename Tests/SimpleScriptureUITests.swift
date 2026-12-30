@@ -21,7 +21,8 @@ class SimpleScriptureUITestCase: XCTestCase {
     var app: XCUIApplication!
 
     /// Whether the app is launched on whatever Interlinear setting its container
-    /// has. Every other class has it off, by launch argument: with the original
+    /// has, which is on until a reader turns it off. Every other class has it
+    /// off, by launch argument: with the original
     /// words shown every verse is a row of its own and Verse Per Line has no say,
     /// so a test that brings its layout with `-vplPreference_KJV` alone would not
     /// get it on a container left with the mode on. An argument writes nothing,
@@ -45,6 +46,10 @@ class SimpleScriptureUITestCase: XCTestCase {
             "-AppleLanguages", "(en)",
             "-AppleLocale", "en_US",
             "-librarySectionPreference", "bookmarks",
+            // On in a new install. A tag is a link in the middle of the verse's
+            // text, where the tests read the words and tap the space between
+            // them. No test changes the row.
+            "-morphPreference_KJV", "NO",
         ]
         if !launchesOnSavedInterlinear {
             app.launchArguments += ["-interlinearPreference_KJV", "NO"]

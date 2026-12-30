@@ -1271,6 +1271,7 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: Defaults.lastRefValidated))
         XCTAssertTrue(defaults.bool(forKey: Defaults.dictKeyCaseFixed))
         XCTAssertTrue(defaults.bool(forKey: Defaults.swordRetired))
+        XCTAssertTrue(defaults.bool(forKey: Defaults.interlinearIntroduced))
         XCTAssertNil(defaults.object(forKey: Defaults.kjvRemoved))
         XCTAssertNil(defaults.object(forKey: Defaults.strongsGreekModule))
         XCTAssertNil(defaults.object(forKey: "fontNamePreference_"))
@@ -1303,6 +1304,78 @@ final class AppStateStoresTests: XCTestCase {
                 )
             )
         }
+    }
+
+    /// A new install, an updated one and a reset one all show the same display
+    /// menu, and an updated one is put there once.
+    ///
+    /// The update is from every row the opposite of its default, which no reader
+    /// of 1.1 could have for the rows it did not have, and is the hardest case.
+    @MainActor
+    func testANewInstallAndAnUpdateShowTheInterlinearDisplay() throws {
+        let store = try XCTUnwrap(PSContentStore.shared)
+        let module = BundledModules.bible
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).path
+        let coordinator = LaunchCoordinator(
+            defaults: defaults,
+            notificationCenter: NotificationCenter(),
+            paths: LaunchCoordinator.Paths(
+                moduleRoot: root, appSupportRoot: root,
+                installerRoot: root + "/InstallMgr", temporaryRoot: root + "/MMM"
+            ),
+            moduleControllerAvailable: { true },
+            resetModuleSelections: {},
+            currentReference: { "Genesis 1" },
+            referenceResolves: { _ in true }
+        )
+        let chrome = ReaderChromeModel()
+        func assertTheDefaultDisplay(_ when: String, line: UInt = #line) {
+            chrome.reloadDisplayToggles(
+                forModule: module, store: store, defaults: defaults
+            )
+            XCTAssertEqual(chrome.strongsDisplay, .invisible, when, line: line)
+            XCTAssertEqual(
+                // The Strong's row shows its choice and not this value.
+                chrome.displayToggleValues.filter { $0.key != "strongs" },
+                ["morph": true, "headings": false, "footnotes": false,
+                 "redLetter": true, "vpl": true, "interlinear": true],
+                when, line: line
+            )
+        }
+        func chooseTheOpposite() {
+            StrongsDisplay.write(.off, forModule: module, defaults: defaults)
+            for (id, value) in ["morph": false, "headings": true, "footnotes": true,
+                                "redLetter": false, "vpl": false, "interlinear": false] {
+                let row = chrome.displayToggles.first { $0.id == id }
+                defaults.psSet(value, forPref: row!.preference, module: module)
+            }
+        }
+
+        assertTheDefaultDisplay("Before anything is stored")
+        XCTAssertNotNil(coordinator.prepare())
+        assertTheDefaultDisplay("A new install's first launch")
+
+        // An update: choices saved, and no flag yet.
+        defaults.removeObject(forKey: Defaults.interlinearIntroduced)
+        chooseTheOpposite()
+        XCTAssertNotNil(coordinator.prepare())
+        assertTheDefaultDisplay("The first launch after an update")
+
+        // The reader's own choices from here on are theirs.
+        chooseTheOpposite()
+        XCTAssertNotNil(coordinator.prepare())
+        chrome.reloadDisplayToggles(forModule: module, store: store, defaults: defaults)
+        XCTAssertEqual(chrome.strongsDisplay, .off)
+        XCTAssertEqual(
+            chrome.displayToggleValues.filter { $0.key != "strongs" },
+            ["morph": false, "headings": true, "footnotes": true,
+             "redLetter": false, "vpl": false, "interlinear": false],
+            "A later launch undid what the reader chose"
+        )
+
+        XCTAssertTrue(coordinator.resetPreferences())
+        assertTheDefaultDisplay("After a reset")
     }
 
     /// The `lastRef` check runs at EVERY launch, not once.
@@ -4406,6 +4479,11 @@ final class AppStateStoresTests: XCTestCase {
             forPref: Defaults.vplPreference,
             module: BundledModules.bible
         )
+        defaults.psSet(
+            false,
+            forPref: Defaults.interlinearPreference,
+            module: BundledModules.bible
+        )
 
         let chrome = ReaderChromeModel()
         chrome.reloadDisplayToggles(
@@ -4414,7 +4492,7 @@ final class AppStateStoresTests: XCTestCase {
             defaults: defaults
         )
 
-        // Interlinear last, and off until the reader turns it on.
+        // Interlinear last. Off, it leaves Verse Per Line to the reader.
         XCTAssertEqual(chrome.displayToggles.count, 7)
         XCTAssertEqual(chrome.displayToggleValues["interlinear"], false)
         XCTAssertTrue(chrome.displayToggles.allSatisfy(chrome.isEnabled))
@@ -6739,7 +6817,7 @@ final class AppStateStoresTests: XCTestCase {
         standard.set("1", forKey: Defaults.bibleVersePosition)
         standard.set(false, forKey: morphKey)
         standard.set(true, forKey: vplKey)
-        standard.removeObject(forKey: interlinearKey)
+        standard.set(false, forKey: interlinearKey)
 
         let workspace = ReadingWorkspaceModel()
         let bible = workspace.bible
@@ -6747,9 +6825,14 @@ final class AppStateStoresTests: XCTestCase {
             workspace.displayChapter(ref, polling: .bible, restore: .verse)
         }
         show("Psalms 3")
-        XCTAssertNil(bible.interlinear, "Interlinear is on for a reader who never chose it.")
+        XCTAssertNil(bible.interlinear, "The words are shown with Interlinear off.")
         XCTAssertEqual(bible.rowLayout, .verses)
         let plain = bible.document
+
+        // Never chosen, it is on.
+        standard.removeObject(forKey: interlinearKey)
+        show("Psalms 3")
+        XCTAssertEqual(bible.rowLayout, .interlinear)
 
         // Verse Per Line has no say while it is on, either way.
         standard.set(true, forKey: interlinearKey)
@@ -7145,10 +7228,14 @@ final class AppStateStoresTests: XCTestCase {
                 XCTAssertTrue(try words(16, in: workspace).allSatisfy(\.isWordOfChrist))
                 XCTAssertFalse(try words(4, in: workspace).contains(where: \.isWordOfChrist))
             }
-            // Never chosen, it is off, as the KJV line's is.
+            // Never chosen, it is on, as the KJV line's is.
+            standard.set(false, forKey: key)
+            workspace.redisplay(pane: .bible, restore: .verse)
             standard.removeObject(forKey: key)
             workspace.redisplay(pane: .bible, restore: .verse)
-            XCTAssertFalse(bible.showsInterlinearRedLetters)
+            XCTAssertTrue(bible.showsInterlinearRedLetters)
+            XCTAssertTrue(bible.document.verses.flatMap(\.runs)
+                .contains { $0.style.contains(.wordOfChrist) })
         }
     }
 

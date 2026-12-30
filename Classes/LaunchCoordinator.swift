@@ -23,6 +23,24 @@ final class LaunchCoordinator {
 
     private static let localesVersion = "loadedSWORDLocales-130708"
 
+    /// Every per-module key a row of the reader's display menu writes. The
+    /// Strong's row writes three (`StrongsDisplay`).
+    ///
+    /// Held to `ReaderDisplayToggle.toggles` by
+    /// `testResetClearsEveryDisplayToggleTheReaderOffers`: a new row, or a new key
+    /// behind one, has to be added here too.
+    private static let displayMenuPreferences = [
+        Defaults.strongsPreference,
+        Defaults.strongsUnderlinePreference,
+        Defaults.strongsInvisiblePreference,
+        Defaults.morphPreference,
+        Defaults.headingsPreference,
+        Defaults.footnotesPreference,
+        Defaults.redLetterPreference,
+        Defaults.vplPreference,
+        Defaults.interlinearPreference,
+    ]
+
     private let defaults: UserDefaults
     private let notificationCenter: NotificationCenter
     private let fileManager: FileManager
@@ -89,6 +107,7 @@ final class LaunchCoordinator {
 
         retireModuleChoice()
         retirePerModuleFonts()
+        introduceInterlinear()
         validatePersistedReference()
         clearDictionaryKeyCaches()
         removeRetiredSwordFiles()
@@ -127,33 +146,18 @@ final class LaunchCoordinator {
         defaults.removeObject(forKey: Self.localesVersion)
         defaults.synchronize()
 
-        // The per-module keys ("<pref>_<module>"), which is where every row of the
-        // reader's display menu lives.
+        // The per-module keys ("<pref>_<module>"): every row of the reader's
+        // display menu, and the legacy options that have no row.
         //
-        // The legacy list did not have `vplPreference`, the two newer Strong's
-        // keys or `interlinearPreference`. Verse Per Line has been per-module since 2010, but the reset went on removing only
-        // the unsuffixed key above, which nothing reads — so a reset put the other
-        // five KJV rows back to default and left this one as it was, although an
-        // absent key reads as ON (`UserDefaults.psDefaultOnPrefs`). Pinned by
-        // `testResetClearsEveryDisplayToggleTheReaderOffers`, which takes its keys
-        // from `ReaderDisplayToggle.toggles` (every key a row writes,
-        // `preferences`): a new row, or a new key behind one, has to be added here
-        // too. The Strong's row writes three (`StrongsDisplay`).
-        let modulePreferences = [
-            Defaults.redLetterPreference,
-            Defaults.strongsPreference,
-            Defaults.strongsUnderlinePreference,
-            Defaults.strongsInvisiblePreference,
-            Defaults.morphPreference,
+        // The legacy list did not have Verse Per Line. It has been per-module
+        // since 2010, but the reset went on removing only the unsuffixed key
+        // above, which nothing reads, so a reset left that row as it was.
+        let modulePreferences = Self.displayMenuPreferences + [
             Defaults.greekAccentsPreference,
             Defaults.hvpPreference,
             Defaults.hebrewCantillationPreference,
             Defaults.scriptRefsPreference,
-            Defaults.footnotesPreference,
-            Defaults.headingsPreference,
             Defaults.glossesPreference,
-            Defaults.vplPreference,
-            Defaults.interlinearPreference,
             Defaults.fontSizePreference,
             Defaults.fontNamePreference,
         ]
@@ -205,6 +209,27 @@ final class LaunchCoordinator {
         }
         defaults.removeObject(forKey: "moduleMaintainerModePreference")
         defaults.set(true, forKey: Defaults.globalFontOnly)
+        defaults.synchronize()
+    }
+
+    /// Puts the Bible's display menu back to its defaults, once, so that a reader
+    /// who updates to 1.2 sees what it added: the original words under each verse
+    /// with their parsings, and the words that open their Strong's entries.
+    ///
+    /// The owner's decision (2026-12-30): every row, the reader's own choices with
+    /// the rest. It removes the keys and writes none, so an updated app is in the
+    /// same state as a new one (`UserDefaults.psDefaultOnPrefs`,
+    /// `StrongsDisplay.initial`) and as one that has been reset. What the reader
+    /// chooses afterwards is kept.
+    private func introduceInterlinear() {
+        guard !defaults.bool(forKey: Defaults.interlinearIntroduced) else {
+            return
+        }
+
+        for preference in Self.displayMenuPreferences {
+            defaults.psRemove(preference, forModule: BundledModules.bible)
+        }
+        defaults.set(true, forKey: Defaults.interlinearIntroduced)
         defaults.synchronize()
     }
 

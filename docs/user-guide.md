@@ -24,6 +24,12 @@ page turns. With Reduce Motion turned on in iOS Settings, chapters fade
 instead of sliding. Switch between Bible and Commentary to read the passage
 or Matthew Henry's notes.
 
+The first time you open this version, the KJV shows the Hebrew or Greek words
+under each verse, with each word's grammar, and Christ's words in red. That is so
+after an update as well, whatever you had chosen before. To change any of it, open
+the reader's menu. For the KJV's text alone, turn off **Interlinear** and
+**Morphological Tags**.
+
 In the KJV, tap a tagged word or phrase to open its Hebrew or Greek dictionary
 entry. On first launch, **Invisible (tap words for Strong's)** shows the words
 as ordinary text. The word you tap briefly flashes blue as its entry opens.
@@ -45,23 +51,23 @@ opens nothing. Tap again to open an entry.
 
 ### Interlinear
 
-Choose **Interlinear** in the reader's menu to see the Hebrew, Aramaic or Greek
-behind each verse of the KJV. The verse stands first, as usual, and its original
-words follow in their own order: Hebrew and Aramaic from right to left, Greek
-from left to right. Under each word are its pronunciation in English letters
-and a short translation.
+**Interlinear** shows the Hebrew, Aramaic or Greek behind each verse of the KJV.
+It is on until you turn it off in the reader's menu. The verse stands first, as
+usual, and its original words follow in their own order: Hebrew and Aramaic from
+right to left, Greek from left to right. Under each word are its pronunciation
+in English letters and a short translation.
 
 - A word in square brackets, such as `[was]`, is not in the original but is
   implied by it. A fainter translation is of a word that is in the original but
   is not usually translated.
-- Turn on **Red Letter** to show the short translations of Christ's words in red,
-  as it does the verse's own text. The Greek stays as it is.
+- **Red Letter** shows the short translations of Christ's words in red, as it does
+  the verse's own text. The Greek stays as it is.
 - Tap a word to see its grammar in plain English and its dictionary entry, if it
   has one. **Find all occurrences** lists the verses the word is in. The list
   stops at its first 1,000 verses, so for a very common word it may not reach the
   verse you were reading. Choose **Book** in Search to list that book alone.
-- Turn on **Morphological Tags** to show each word's grammar in short form under
-  it. In this mode the tags are not shown in the verse itself.
+- **Morphological Tags** shows each word's grammar in short form under it. In this
+  mode the tags are not shown in the verse itself. With Interlinear off, they are.
 - Tap a verse number and choose **Copy Hebrew** or **Copy Greek** to copy the
   verse's original words.
 

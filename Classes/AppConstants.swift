@@ -43,6 +43,10 @@ enum Defaults {
     /// One-shot: delete the Documents/ trees the SWORD engine left behind
     /// (mods.d / modules / locales.d / unused) plus <Caches>/InstallMgr. Swift-only.
     static let swordRetired = "DefaultsSwordRetired"
+    /// One-shot: put the Bible's display menu back to its defaults, so that an
+    /// updated app shows the interlinear mode as a new one does
+    /// (`LaunchCoordinator.introduceInterlinear`).
+    static let interlinearIntroduced       = "DefaultsInterlinearIntroduced"
 
     static let bibleVersePosition          = "bibleVersePosition"      // macro DefaultsBibleVersePosition
     static let commentaryVersePosition     = "commentaryVersePosition" // macro DefaultsCommentaryVersePosition
@@ -103,7 +107,7 @@ enum Defaults {
     static let redLetterPreference         = "redLetterPreference"
     static let vplPreference               = "vplPreference"
     /// Each verse with its Hebrew, Aramaic or Greek words under it. Absent reads
-    /// as off.
+    /// as on (`UserDefaults.psDefaultOnPrefs`).
     static let interlinearPreference       = "interlinearPreference"
     static let greekAccentsPreference      = "greekAccentsPreference"
     static let hvpPreference               = "hvpPreference"
@@ -212,7 +216,16 @@ extension UserDefaults {
 
     /// Per-module toggles that read as ON when the key is absent (fresh install,
     /// or after `resetPreferences()`). An explicit stored value always wins.
-    static let psDefaultOnPrefs: Set<String> = [Defaults.vplPreference]
+    ///
+    /// With `StrongsDisplay.initial` these are what a new install's display menu
+    /// shows. They are read for every module, and only the KJV has anything for
+    /// them to show.
+    static let psDefaultOnPrefs: Set<String> = [
+        Defaults.vplPreference,
+        Defaults.morphPreference,
+        Defaults.redLetterPreference,
+        Defaults.interlinearPreference,
+    ]
 
     func psBool(_ pref: String, forModule mod: String) -> Bool {
         let key = psModuleKey(pref, mod)
