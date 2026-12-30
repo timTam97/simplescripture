@@ -5,10 +5,11 @@
   "device_group": "iPhone Duo",
   "orientation": "portrait",
   "displays": [
-    "outer"
+    "outer",
+    "inner"
   ],
   "specifications_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications",
-  "specifications_checked": "2026-11-07",
+  "specifications_checked": "2026-12-30",
   "exports": [
     {
       "file": "1398x2034/01-reading.png",
@@ -17,10 +18,10 @@
         1398,
         2034
       ],
-      "bytes": 760163,
-      "sha256": "096b3c69a86990ce1e6a2222d5d5eea3ac40325d1b3b814821c47aecb27d8881",
+      "bytes": 716917,
+      "sha256": "d63b69e7a2cc45dbc9f8dfaa48b2c61aa0ccae61295a90bf709087f3b923394e",
       "source": "outer/reading.png",
-      "source_sha256": "4ba1a197a904566001c2052e75434787fd60b08cea4f1055acd347b160f5f9fb",
+      "source_sha256": "f3113b74a9fdfbe1c14e1f23c5f082528aa444f0e5b0a07cd834cee964b2b146",
       "source_pixels": [
         1398,
         2034
@@ -55,16 +56,60 @@
       ]
     },
     {
-      "file": "1398x2034/02-search.png",
+      "file": "1398x2034/02-interlinear.png",
       "display": "outer",
       "pixels": [
         1398,
         2034
       ],
-      "bytes": 520477,
-      "sha256": "86f02f5e9d422ec938cd756d4c17d1cbdbf44d97cf8a8a11b5f7c15ca2877b78",
+      "bytes": 631689,
+      "sha256": "fcf814f00f13cfaf027cd009e12093d9247fc7f744ce80b908ae4f052a246e7f",
+      "source": "outer/interlinear.png",
+      "source_sha256": "d7aa37df07bba5047471a4e7a01b0ff360c75f6e8c41777a412602d64c2d9ec0",
+      "source_pixels": [
+        1398,
+        2034
+      ],
+      "screen_bounds": [
+        117,
+        298,
+        1281,
+        1991
+      ],
+      "screen_scale": 0.832618,
+      "corner_radius": 49,
+      "text_bounds": [
+        {
+          "text": "Interlinear Greek",
+          "bounds": [
+            117,
+            60,
+            843,
+            132
+          ]
+        },
+        {
+          "text": "and Hebrew",
+          "bounds": [
+            117,
+            169,
+            646,
+            239
+          ]
+        }
+      ]
+    },
+    {
+      "file": "1398x2034/03-search.png",
+      "display": "outer",
+      "pixels": [
+        1398,
+        2034
+      ],
+      "bytes": 519710,
+      "sha256": "0f4dc6eb1c0e2f198e208ae4fd9c522358869f5cee7fd6bdb871ad0af7c69379",
       "source": "outer/search.png",
-      "source_sha256": "436bbbb5bf4682ca395c47f353636cddc01820d3ccd6c8847cf7ff37b3cf083c",
+      "source_sha256": "487a4647a8b50137b8e4fd166b034e698637549fd77b98eed5cb16e37e5b6ffc",
       "source_pixels": [
         1398,
         2034
@@ -99,16 +144,16 @@
       ]
     },
     {
-      "file": "1398x2034/03-commentary.png",
+      "file": "1398x2034/04-commentary.png",
       "display": "outer",
       "pixels": [
         1398,
         2034
       ],
-      "bytes": 789320,
-      "sha256": "9d22d9e2f1cc2e1c1660466ccec5a4d90fb97dd1275e6492346b351f1f5df02b",
+      "bytes": 730303,
+      "sha256": "4ddf75d421fc35fd460f10eaf6900e0de02ad5d779c2ac63a30a6f7bf0899320",
       "source": "outer/commentary.png",
-      "source_sha256": "34f6bd8144b13401cde55d744896e8e4d72a7d113bc0fef31e0a998a18b69133",
+      "source_sha256": "a6ae3de0e96e7ac9b2f584bc76a4653e51ab8a8f53c712abc8cfa1dcf5962b72",
       "source_pixels": [
         1398,
         2034
@@ -143,16 +188,16 @@
       ]
     },
     {
-      "file": "1398x2034/04-word-study.png",
+      "file": "1398x2034/05-word-study.png",
       "display": "outer",
       "pixels": [
         1398,
         2034
       ],
-      "bytes": 1170258,
-      "sha256": "99126227061f8fbe7f0df674ee10e5b084e497fdbc99dbf34cb23a607b2df2de",
+      "bytes": 1091804,
+      "sha256": "f634b0fdf55c6c67cfe8545551851cdfc295b35826a40a9489773bb9ad70cfe9",
       "source": "outer/word-study.png",
-      "source_sha256": "d6cca6dd386d9327cc6a35b85319b625b3a256cf8e333a6a9123fbc24997facd",
+      "source_sha256": "a03edb7ffb3a4b6938845d1f9aaf4139dfe25df34b6739bae7117c68f94f0928",
       "source_pixels": [
         1398,
         2034
@@ -187,16 +232,60 @@
       ]
     },
     {
-      "file": "1398x2034/05-library.png",
+      "file": "1398x2034/06-dictionary.png",
       "display": "outer",
       "pixels": [
         1398,
         2034
       ],
-      "bytes": 242288,
-      "sha256": "1a140380da3168c67834e944c458bfde83a55afdd0f598218448a390dc6b8ea1",
+      "bytes": 329792,
+      "sha256": "34dec6ee9463591d461f28f391befb2ddefe3cfe5ef554b6567f122490ce4723",
+      "source": "outer/dictionary.png",
+      "source_sha256": "a3310d1637df5f3fb55fc6f64e162180a739f1a949c1b152221cdd5ca3e1ac95",
+      "source_pixels": [
+        1398,
+        2034
+      ],
+      "screen_bounds": [
+        117,
+        298,
+        1281,
+        1991
+      ],
+      "screen_scale": 0.832618,
+      "corner_radius": 49,
+      "text_bounds": [
+        {
+          "text": "Greek and Hebrew",
+          "bounds": [
+            117,
+            60,
+            930,
+            132
+          ]
+        },
+        {
+          "text": "Dictionary",
+          "bounds": [
+            117,
+            169,
+            562,
+            257
+          ]
+        }
+      ]
+    },
+    {
+      "file": "1398x2034/07-library.png",
+      "display": "outer",
+      "pixels": [
+        1398,
+        2034
+      ],
+      "bytes": 243208,
+      "sha256": "3bc13732278517490cf80faaf46788dc780d19669dcffca408f3b496b3e87fa6",
       "source": "outer/library.png",
-      "source_sha256": "43593b7b3d6e45c92ab7ee89ccf7fc2f8e32f617e1514a9b8505461c39d967fe",
+      "source_sha256": "32534e64c8a2a68aaa1f12b7ab5e727eee42f7a630e914b95c34d95ff3e505fb",
       "source_pixels": [
         1398,
         2034
@@ -226,6 +315,314 @@
             169,
             692,
             255
+          ]
+        }
+      ]
+    },
+    {
+      "file": "2007x2853/01-reading.png",
+      "display": "inner",
+      "pixels": [
+        2007,
+        2853
+      ],
+      "bytes": 1193008,
+      "sha256": "88670cf3426781e3840be316796bc74f62a29464d5ac39b70e747c6d77de38b3",
+      "source": "inner/reading.png",
+      "source_sha256": "10d4b84b2495fa9761e5763ee303716cb9c8821883cd32472db904d983e0aa20",
+      "source_pixels": [
+        2007,
+        2853
+      ],
+      "screen_bounds": [
+        172,
+        428,
+        1834,
+        2791
+      ],
+      "screen_scale": 0.828102,
+      "corner_radius": 37,
+      "text_bounds": [
+        {
+          "text": "SimpleScripture",
+          "bounds": [
+            172,
+            86,
+            1168,
+            212
+          ]
+        },
+        {
+          "text": "A simple Bible reader",
+          "bounds": [
+            172,
+            243,
+            1470,
+            369
+          ]
+        }
+      ]
+    },
+    {
+      "file": "2007x2853/02-interlinear.png",
+      "display": "inner",
+      "pixels": [
+        2007,
+        2853
+      ],
+      "bytes": 1037530,
+      "sha256": "a5fa6b5d27c9a5d9863fb30ddf489d5a1ed0dafa64b03b242ad569154cf50742",
+      "source": "inner/interlinear.png",
+      "source_sha256": "3bb4a5f961cbbe55204b6863d6b4019939e89d75b0f9abbe2cf2436a10e040cf",
+      "source_pixels": [
+        2007,
+        2853
+      ],
+      "screen_bounds": [
+        172,
+        428,
+        1834,
+        2791
+      ],
+      "screen_scale": 0.828102,
+      "corner_radius": 37,
+      "text_bounds": [
+        {
+          "text": "Interlinear Greek",
+          "bounds": [
+            172,
+            86,
+            1201,
+            190
+          ]
+        },
+        {
+          "text": "and Hebrew",
+          "bounds": [
+            172,
+            243,
+            924,
+            343
+          ]
+        }
+      ]
+    },
+    {
+      "file": "2007x2853/03-search.png",
+      "display": "inner",
+      "pixels": [
+        2007,
+        2853
+      ],
+      "bytes": 780563,
+      "sha256": "35b7b4b2a9890cdb239345d98275410154275d34dc7573dcd02d2b450c02d147",
+      "source": "inner/search.png",
+      "source_sha256": "951afa701abd4f21375a42c20bbb6753484c11ac01cd810930c61e2513448bc6",
+      "source_pixels": [
+        2007,
+        2853
+      ],
+      "screen_bounds": [
+        172,
+        428,
+        1834,
+        2791
+      ],
+      "screen_scale": 0.828102,
+      "corner_radius": 37,
+      "text_bounds": [
+        {
+          "text": "Search the Bible, with",
+          "bounds": [
+            172,
+            86,
+            1501,
+            208
+          ]
+        },
+        {
+          "text": "Greek and Hebrew too",
+          "bounds": [
+            172,
+            243,
+            1557,
+            345
+          ]
+        }
+      ]
+    },
+    {
+      "file": "2007x2853/04-commentary.png",
+      "display": "inner",
+      "pixels": [
+        2007,
+        2853
+      ],
+      "bytes": 1262752,
+      "sha256": "042de589058329d09c89c64ccfb24332989700a2a789b4e377df5d5eede665e0",
+      "source": "inner/commentary.png",
+      "source_sha256": "46420278858c81bfd9617ce8a0db0a8bb98b25564e186e2f5f139cbb7ae7e2ad",
+      "source_pixels": [
+        2007,
+        2853
+      ],
+      "screen_bounds": [
+        172,
+        428,
+        1834,
+        2791
+      ],
+      "screen_scale": 0.828102,
+      "corner_radius": 37,
+      "text_bounds": [
+        {
+          "text": "MHCC Commentary",
+          "bounds": [
+            172,
+            86,
+            1427,
+            210
+          ]
+        },
+        {
+          "text": "Included",
+          "bounds": [
+            172,
+            243,
+            709,
+            343
+          ]
+        }
+      ]
+    },
+    {
+      "file": "2007x2853/05-word-study.png",
+      "display": "inner",
+      "pixels": [
+        2007,
+        2853
+      ],
+      "bytes": 1477272,
+      "sha256": "d14dad635aac80672923fadce819b524dbe2a52b698e5724ff2d1cc4c7467010",
+      "source": "inner/word-study.png",
+      "source_sha256": "8355bf82152486b64ddd79ca72952ad9f15073a25ea34d0d43df17f2ce4baf7f",
+      "source_pixels": [
+        2007,
+        2853
+      ],
+      "screen_bounds": [
+        172,
+        428,
+        1834,
+        2791
+      ],
+      "screen_scale": 0.828102,
+      "corner_radius": 37,
+      "text_bounds": [
+        {
+          "text": "Strong's Concordance",
+          "bounds": [
+            172,
+            86,
+            1567,
+            211
+          ]
+        },
+        {
+          "text": "Word by Word",
+          "bounds": [
+            172,
+            243,
+            1062,
+            366
+          ]
+        }
+      ]
+    },
+    {
+      "file": "2007x2853/06-dictionary.png",
+      "display": "inner",
+      "pixels": [
+        2007,
+        2853
+      ],
+      "bytes": 352842,
+      "sha256": "5eb27682a4e8e3d8bde685f33eac3b99fcd30bf8db2d35965a66d992c34b4b7b",
+      "source": "inner/dictionary.png",
+      "source_sha256": "1f2e8c80a96509c2211ffcc7d318edf4a7e010cb46715fc24b8a40980d5b82d7",
+      "source_pixels": [
+        2007,
+        2853
+      ],
+      "screen_bounds": [
+        172,
+        428,
+        1834,
+        2791
+      ],
+      "screen_scale": 0.828102,
+      "corner_radius": 37,
+      "text_bounds": [
+        {
+          "text": "Greek and Hebrew",
+          "bounds": [
+            172,
+            86,
+            1326,
+            188
+          ]
+        },
+        {
+          "text": "Dictionary",
+          "bounds": [
+            172,
+            243,
+            805,
+            369
+          ]
+        }
+      ]
+    },
+    {
+      "file": "2007x2853/07-library.png",
+      "display": "inner",
+      "pixels": [
+        2007,
+        2853
+      ],
+      "bytes": 274757,
+      "sha256": "686e6876430a26ed54e19d5ebc5be4aee20df3bfd8acbe7a31d2b34ee7990002",
+      "source": "inner/library.png",
+      "source_sha256": "26277afb6eece78772b0cb8506c09a230c4da242128ce28b2f78cf64056759bb",
+      "source_pixels": [
+        2007,
+        2853
+      ],
+      "screen_bounds": [
+        172,
+        428,
+        1834,
+        2791
+      ],
+      "screen_scale": 0.828102,
+      "corner_radius": 37,
+      "text_bounds": [
+        {
+          "text": "A library for your",
+          "bounds": [
+            172,
+            86,
+            1190,
+            212
+          ]
+        },
+        {
+          "text": "deeper study",
+          "bounds": [
+            172,
+            243,
+            988,
+            366
           ]
         }
       ]

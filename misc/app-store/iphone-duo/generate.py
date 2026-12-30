@@ -109,8 +109,8 @@ def main() -> None:
     parser.add_argument("--sources", type=Path, default=ROOT / "sources")
     parser.add_argument("--output", type=Path, default=ROOT)
     parser.add_argument(
-        "--display", choices=("outer", "inner", "all"), default="outer",
-        help="Display to export. Only outer sources are currently captured.",
+        "--display", choices=("outer", "inner", "all"), default="all",
+        help="Display to export. The manifest lists only what one run exports.",
     )
     args = parser.parse_args()
     displays = {
@@ -136,7 +136,7 @@ def main() -> None:
         "device_group": "iPhone Duo", "orientation": "portrait",
         "displays": list(displays),
         "specifications_url": SPECIFICATIONS_URL,
-        "specifications_checked": "2026-11-07",
+        "specifications_checked": "2026-12-30",
         "exports": [],
     }
     for display, size in displays.items():

@@ -1,56 +1,61 @@
 # SimpleScripture iPhone Duo screenshots
 
-Five English App Store marketing screenshots for the iPhone Duo outer display,
-matching the current [iPhone](../iphone/README.md) and
+Seven English App Store marketing screenshots for each of the iPhone Duo's two
+displays, matching the current [iPhone](../iphone/README.md) and
 [iPad](../ipad/README.md) sets with native Duo app captures.
-
-The inner-display set is incomplete. Capture stopped after attempts to switch
-the simulator's displays caused a SpringBoard crash loop. The completed outer
-captures were taken before those failures.
 
 ## Upload files
 
 Use the numbered PNGs in App Store Connect's **iPhone Duo** screenshot group.
-Upload the five images in filename order:
+Upload the seven images from each folder in filename order:
 
 | Folder | Portrait dimensions | Display | Preview |
 | --- | --- | --- | --- |
-| [1398x2034](1398x2034/) | 1398 × 2034 | Outer display | [Five-image preview](preview-1398x2034.png) |
+| [1398x2034](1398x2034/) | 1398 × 2034 | Outer display | [Preview](preview-1398x2034.png) |
+| [2007x2853](2007x2853/) | 2007 × 2853 | Inner display | [Preview](preview-2007x2853.png) |
 
 The files are opaque, 8-bit RGB PNGs with an embedded sRGB colour profile.
-These are the outer-display dimensions listed in Apple's iPhone Duo screenshot
-specifications, checked 7 November 2026.
+These are the dimensions listed in Apple's iPhone Duo screenshot
+specifications, checked 30 December 2026.
 
 | File | Caption | Feature |
 | --- | --- | --- |
 | `01-reading.png` | SimpleScripture / A simple Bible reader | KJV reading |
-| `02-search.png` | Search the Bible, with / Greek and Hebrew too | Bible search |
-| `03-commentary.png` | MHCC Commentary / Included | Matthew Henry's Concise Commentary |
-| `04-word-study.png` | Strong's Concordance / Word by Word | Strong's word study |
-| `05-library.png` | A library for your / deeper study | Bookmarks, history and dictionary |
+| `02-interlinear.png` | Interlinear Greek / and Hebrew | John 3:16 with its Greek words |
+| `03-search.png` | Search the Bible, with / Greek and Hebrew too | Bible search |
+| `04-commentary.png` | MHCC Commentary / Included | Matthew Henry's Concise Commentary |
+| `05-word-study.png` | Strong's Concordance / Word by Word | Strong's word study |
+| `06-dictionary.png` | Greek and Hebrew / Dictionary | The page of ἀγάπη (G26) |
+| `07-library.png` | A library for your / deeper study | Bookmarks, history and dictionary |
+
+Apple allows ten screenshots per device size and does not say whether the two
+displays count as one. If App Store Connect stops at ten, leave out some of the
+outer display's.
 
 Preview contact sheets, source captures and metadata are working files.
-Upload only the numbered images in the size folder.
+Upload only the numbered images in the size folders.
 
 ## Artwork and editing
 
 The design retains the book-cover green (`#173F35`), off-white headlines
 (`#FAFCF8`), muted green screen edge (`#8DAB99`) and San Francisco semibold
 type from the existing artwork. Headline spacing and screen placement are
-adapted from the iPad composition to the Duo outer display.
+adapted from the iPad composition to each Duo display.
 
-Each image uses a native Duo outer-display capture. The complete
+Each image uses a native capture of its own display. The complete
 screen is fitted at its original aspect ratio, with a subtle shadow, edge
 and rounded presentation mask. Headlines sit above the app screen.
 
 | Display | Presented screen size | Screen position |
 | --- | --- | --- |
 | Outer | 1164 × 1693 | Left 117, top 298 |
+| Inner | 1662 × 2363 | Left 172, top 428 |
 
 - [copy.json](copy.json) contains editable captions and ordering.
 - [generate.py](generate.py) contains the Duo layout and export validation.
   It imports the existing iPhone generator's colour, font and image helpers.
-- [sources/outer](sources/outer/) contains the native outer-display captures.
+- [sources/outer](sources/outer/) and [sources/inner](sources/inner/) contain the
+  native captures of each display.
 - [capture-metadata.json](sources/capture-metadata.json) records the simulator,
   app build, capture settings, source hashes and observations.
 - [manifest.json](manifest.json) records output sizes, display assignments,
@@ -63,31 +68,31 @@ python3 misc/app-store/iphone-duo/generate.py
 ```
 
 Use `--output /path/to/directory` for an alternate output location, or
-`--sources /path/to/sources` for a source folder containing an `outer`
-subfolder. The generator checks native source sizes, caption bounds,
+`--sources /path/to/sources` for a source folder containing `outer` and `inner`
+subfolders. `--display outer` or `--display inner` renders one set, and the
+manifest then lists that set alone. The generator checks native source sizes, caption bounds,
 output dimensions, RGB mode, embedded sRGB profile and absence of transparency.
 The macOS San Francisco font is used locally; its font file is not redistributed.
 
-The generator also defines a 2007 × 2853 inner-display layout for future use.
-`--display inner` or `--display all` requires a complete set of native captures
-in `sources/inner`; those captures are not included.
-
 ## Capture notes
 
-Captured on 7 November 2026 with app 0.3.1 (build 20), on an iPhone Duo simulator
-running iOS 27.2. The app uses its native vertical controls on the outer display,
-light appearance and Georgia at 18 points for reading and study text. Search
-and Library use the app's system typography. The status display shows 09:41,
-full Wi-Fi and a charged battery.
+Captured on 30 December 2026 from app 1.2.0 (build 20), on iPhone Duo simulators
+running iOS 27.3, in light appearance with the status display at 09:41. The outer
+display uses Georgia at 18 points, and 16 for the interlinear view and word study.
+The inner display uses 24, and 20 for the dictionary. Search and Library use the
+system's type.
 
-The capture simulator was shut down after SpringBoard repeatedly failed in its
-display-configuration code during the attempted transition to the inner display.
-Xcode's original run destination was restored. See the capture metadata for
-the exact device, crash context and cleanup record.
+To capture the inner display, open the device from a UI test with
+`XCUIDevice.shared.hinge?.angle = .pi`. Switching screens with
+`simctl io screenConfig` or Device Hub left the inner display black and SpringBoard
+crashing in November, on iOS 27.2. The app opens there in landscape;
+`XCUIDevice.shared.orientation = .landscapeLeft` stands it upright. Take the picture
+with `xcrun simctl io <device> screenshot --display=3`, because `XCUIScreen` gives
+one a pixel short each way.
 
 ## Apple guidance
 
-Checked 7 November 2026:
+Screenshot specifications checked 30 December 2026, the others 7 November 2026:
 
 - [Screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications):
   outer-display sizes are 1398 × 2034 or 2034 × 1398; inner-display sizes are

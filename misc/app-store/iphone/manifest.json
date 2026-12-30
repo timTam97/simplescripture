@@ -10,10 +10,10 @@
         1206,
         2622
       ],
-      "bytes": 839827,
-      "sha256": "4be23d7b7b18959b3d23cb7a05f9d662ecdd21b97c17045f3bb1a52251c785bb",
+      "bytes": 879615,
+      "sha256": "bb071cdee541779442691db91979ed7241c643ed489c7ae3b8326d954a4c687e",
       "source": "reading.png",
-      "source_sha256": "f41e8041227bdb2eb8f4d3d9cd1a4bbb31449d9513ca70f58067e9d5a0ee9066",
+      "source_sha256": "7df5bd4d7a3ffd405e3cc81031e6cb3ab31e9dcb75a5c3b24cf41f68042aa6df",
       "source_pixels": [
         1206,
         2622
@@ -47,15 +47,57 @@
       ]
     },
     {
-      "file": "1206x2622/02-search.png",
+      "file": "1206x2622/02-interlinear.png",
       "pixels": [
         1206,
         2622
       ],
-      "bytes": 604301,
-      "sha256": "dd208757b655f2a2db282d60d70b2fb9b50c7bd48dba103266dae11236a5d83f",
+      "bytes": 751698,
+      "sha256": "ce371ed27bb5656c7a455248a6d1f20bcb808f555dc41f80fc29e1336dd84c93",
+      "source": "interlinear.png",
+      "source_sha256": "47410fa3de26afffa30a59da02da89d3cddb2add5762bd892989e9ba4955f3be",
+      "source_pixels": [
+        1206,
+        2622
+      ],
+      "screen_bounds": [
+        94,
+        347,
+        1111,
+        2558
+      ],
+      "screen_scale": 0.843284,
+      "text_bounds": [
+        {
+          "text": "Interlinear Greek",
+          "bounds": [
+            95,
+            80,
+            844,
+            155
+          ]
+        },
+        {
+          "text": "and Hebrew",
+          "bounds": [
+            95,
+            196,
+            641,
+            269
+          ]
+        }
+      ]
+    },
+    {
+      "file": "1206x2622/03-search.png",
+      "pixels": [
+        1206,
+        2622
+      ],
+      "bytes": 601825,
+      "sha256": "5d76b8c41f5ed18951a6c5017efa35b07760828f4dfe9d6c51451bd3b500dfa0",
       "source": "search.png",
-      "source_sha256": "ed398707e645a81b9b38652c6063411f2aafeae7eae59f5b119695429e1ef371",
+      "source_sha256": "fc0400bf097b2e102cde2060a226a323beb79a8a1785d94f7ab93d801aad3129",
       "source_pixels": [
         1206,
         2622
@@ -89,15 +131,15 @@
       ]
     },
     {
-      "file": "1206x2622/03-commentary.png",
+      "file": "1206x2622/04-commentary.png",
       "pixels": [
         1206,
         2622
       ],
-      "bytes": 970295,
-      "sha256": "08d11436d49d27b2a36c10da20a71b43f4964f3d93ce9e09fe9ccbd0d09b2bf1",
+      "bytes": 955132,
+      "sha256": "9f066881245ca8480edba4e2fb5c12238932f3440971da98c400aa4593ea11c9",
       "source": "commentary.png",
-      "source_sha256": "e15c9fc874d9a5607c7f676db21ee989da4e3e1b007627f987994e5bde2e359e",
+      "source_sha256": "480bf64310bf84cbac2f931d32f1c36f48e423752b912f35ed20ce7028cb0579",
       "source_pixels": [
         1206,
         2622
@@ -131,15 +173,15 @@
       ]
     },
     {
-      "file": "1206x2622/04-word-study.png",
+      "file": "1206x2622/05-word-study.png",
       "pixels": [
         1206,
         2622
       ],
-      "bytes": 1156986,
-      "sha256": "6460dfb208e573ce55863e6b6ecb2021085c826dc4df8cd3201d2de053a5455e",
+      "bytes": 1195407,
+      "sha256": "9c6323445048a3b795525244c2e01b9410112af9d14ec1875431706d69d33b76",
       "source": "word-study.png",
-      "source_sha256": "58ed90a479947e56a60685ccf19a3af3bd62ca7ec6c31e061fc2d450ae55d67d",
+      "source_sha256": "59a942d7981b2ba310a81bc442907b40071fb186b130b0db6ca4c11046d72254",
       "source_pixels": [
         1206,
         2622
@@ -173,15 +215,57 @@
       ]
     },
     {
-      "file": "1206x2622/05-library.png",
+      "file": "1206x2622/06-dictionary.png",
       "pixels": [
         1206,
         2622
       ],
-      "bytes": 223606,
-      "sha256": "f5d96f1e0c185b3fe827ee7c73d38b0ed740756ac12b730577d0776dfb5f234f",
+      "bytes": 312713,
+      "sha256": "74cbdf7f997360f86b153a5c9f3dfc72d7e96039a71e75f95feb495fe28273e5",
+      "source": "dictionary.png",
+      "source_sha256": "275ceb96805a0ec7d051394b4f834ee0234ec055ab13af3bb68bb0ccb0b3f902",
+      "source_pixels": [
+        1206,
+        2622
+      ],
+      "screen_bounds": [
+        94,
+        347,
+        1111,
+        2558
+      ],
+      "screen_scale": 0.843284,
+      "text_bounds": [
+        {
+          "text": "Greek and Hebrew",
+          "bounds": [
+            95,
+            80,
+            934,
+            154
+          ]
+        },
+        {
+          "text": "Dictionary",
+          "bounds": [
+            95,
+            196,
+            558,
+            287
+          ]
+        }
+      ]
+    },
+    {
+      "file": "1206x2622/07-library.png",
+      "pixels": [
+        1206,
+        2622
+      ],
+      "bytes": 222913,
+      "sha256": "f85363e79163699a0208eac410e345ccec097743abea1acc576358cf7a41b608",
       "source": "library.png",
-      "source_sha256": "21d4ba31750cafb341ef346ba327f210d6344df4f54f1cbd51132fbf2c54bfd4",
+      "source_sha256": "0ab4c76d9266fe69e86c94866f0451f55cee144cc42dee68edac65eee919c282",
       "source_pixels": [
         1206,
         2622
@@ -220,10 +304,10 @@
         1320,
         2868
       ],
-      "bytes": 938985,
-      "sha256": "dede9da9280c6f7d68b0001ccb144358a91105580935371a01ee41f458a401ec",
+      "bytes": 979670,
+      "sha256": "2e7e0b8b793645ba1aec191f69f470c70c42b977729cb568491ef6fadea82f06",
       "source": "reading.png",
-      "source_sha256": "f41e8041227bdb2eb8f4d3d9cd1a4bbb31449d9513ca70f58067e9d5a0ee9066",
+      "source_sha256": "7df5bd4d7a3ffd405e3cc81031e6cb3ab31e9dcb75a5c3b24cf41f68042aa6df",
       "source_pixels": [
         1206,
         2622
@@ -257,15 +341,57 @@
       ]
     },
     {
-      "file": "1320x2868/02-search.png",
+      "file": "1320x2868/02-interlinear.png",
       "pixels": [
         1320,
         2868
       ],
-      "bytes": 673556,
-      "sha256": "739cbe9592622404335637da37d2749eb71a65175c74d02268f0167aa349130a",
+      "bytes": 832897,
+      "sha256": "91ca422accb78585bd3147296695294ef530148df73522bc7b23b3fff8f54f03",
+      "source": "interlinear.png",
+      "source_sha256": "47410fa3de26afffa30a59da02da89d3cddb2add5762bd892989e9ba4955f3be",
+      "source_pixels": [
+        1206,
+        2622
+      ],
+      "screen_bounds": [
+        104,
+        380,
+        1216,
+        2798
+      ],
+      "screen_scale": 0.922056,
+      "text_bounds": [
+        {
+          "text": "Interlinear Greek",
+          "bounds": [
+            104,
+            88,
+            925,
+            170
+          ]
+        },
+        {
+          "text": "and Hebrew",
+          "bounds": [
+            104,
+            214,
+            704,
+            294
+          ]
+        }
+      ]
+    },
+    {
+      "file": "1320x2868/03-search.png",
+      "pixels": [
+        1320,
+        2868
+      ],
+      "bytes": 670563,
+      "sha256": "3534681a38a1867af2e32cdc56751a3250f4dcf04f4e3b3068dadb095b862a06",
       "source": "search.png",
-      "source_sha256": "ed398707e645a81b9b38652c6063411f2aafeae7eae59f5b119695429e1ef371",
+      "source_sha256": "fc0400bf097b2e102cde2060a226a323beb79a8a1785d94f7ab93d801aad3129",
       "source_pixels": [
         1206,
         2622
@@ -299,15 +425,15 @@
       ]
     },
     {
-      "file": "1320x2868/03-commentary.png",
+      "file": "1320x2868/04-commentary.png",
       "pixels": [
         1320,
         2868
       ],
-      "bytes": 1088878,
-      "sha256": "743afe82f31a52e39dd7ef137f0e88d49371495e2d097fc2a9e63166df34372a",
+      "bytes": 1063786,
+      "sha256": "631e9fc65f0753f1378c016ae00072b74fee08e71aa168089895aa76bc60eebd",
       "source": "commentary.png",
-      "source_sha256": "e15c9fc874d9a5607c7f676db21ee989da4e3e1b007627f987994e5bde2e359e",
+      "source_sha256": "480bf64310bf84cbac2f931d32f1c36f48e423752b912f35ed20ce7028cb0579",
       "source_pixels": [
         1206,
         2622
@@ -341,15 +467,15 @@
       ]
     },
     {
-      "file": "1320x2868/04-word-study.png",
+      "file": "1320x2868/05-word-study.png",
       "pixels": [
         1320,
         2868
       ],
-      "bytes": 1299917,
-      "sha256": "40aa41d84058b7a9b4a506ea8b89a484ac6274d0015d0a37dde690a149b3bf8a",
+      "bytes": 1338790,
+      "sha256": "0ece77411e8679f18f444df639054a0546f6799a918e254cd00dea228b59603b",
       "source": "word-study.png",
-      "source_sha256": "58ed90a479947e56a60685ccf19a3af3bd62ca7ec6c31e061fc2d450ae55d67d",
+      "source_sha256": "59a942d7981b2ba310a81bc442907b40071fb186b130b0db6ca4c11046d72254",
       "source_pixels": [
         1206,
         2622
@@ -383,15 +509,57 @@
       ]
     },
     {
-      "file": "1320x2868/05-library.png",
+      "file": "1320x2868/06-dictionary.png",
       "pixels": [
         1320,
         2868
       ],
-      "bytes": 245278,
-      "sha256": "98f492a608ad4db3faeb0439d3a4dc7a29d27681668c3cdc758ce67029cf1e49",
+      "bytes": 349100,
+      "sha256": "c80f018947f25a5e296a6077fe787cc02d232ed91a04d77c78c76408e54f0890",
+      "source": "dictionary.png",
+      "source_sha256": "275ceb96805a0ec7d051394b4f834ee0234ec055ab13af3bb68bb0ccb0b3f902",
+      "source_pixels": [
+        1206,
+        2622
+      ],
+      "screen_bounds": [
+        104,
+        380,
+        1216,
+        2798
+      ],
+      "screen_scale": 0.922056,
+      "text_bounds": [
+        {
+          "text": "Greek and Hebrew",
+          "bounds": [
+            104,
+            88,
+            1024,
+            169
+          ]
+        },
+        {
+          "text": "Dictionary",
+          "bounds": [
+            104,
+            214,
+            609,
+            314
+          ]
+        }
+      ]
+    },
+    {
+      "file": "1320x2868/07-library.png",
+      "pixels": [
+        1320,
+        2868
+      ],
+      "bytes": 244658,
+      "sha256": "5076c391cad50fb390f1a3b2c15d880506cc1957a87c6910205b47922b493a09",
       "source": "library.png",
-      "source_sha256": "21d4ba31750cafb341ef346ba327f210d6344df4f54f1cbd51132fbf2c54bfd4",
+      "source_sha256": "0ab4c76d9266fe69e86c94866f0451f55cee144cc42dee68edac65eee919c282",
       "source_pixels": [
         1206,
         2622
