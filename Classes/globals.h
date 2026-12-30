@@ -126,6 +126,7 @@ typedef enum {
 #define DefaultsGlobalFontOnly						@"DefaultsGlobalFontOnly"
 #define DefaultsLastRefValidated					@"DefaultsLastRefValidated"
 #define DefaultsDictKeyCaseFixed					@"DefaultsDictKeyCaseFixed"
+#define DefaultsInterlinearIntroduced				@"DefaultsInterlinearIntroduced"
 
 #define DefaultsBibleVersePosition					@"bibleVersePosition"
 #define DefaultsCommentaryVersePosition				@"commentaryVersePosition"
