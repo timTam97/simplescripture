@@ -1,29 +1,31 @@
 # SimpleScripture iPad screenshots
 
-Five English App Store marketing screenshots matching the current iPhone set,
+Seven English App Store marketing screenshots matching the current iPhone set,
 with native iPad app captures and a layout composed for the wider display.
 
 ## Upload files
 
-Upload the five numbered PNGs from [2064x2752](2064x2752/) to the
+Upload the seven numbered PNGs from [2064x2752](2064x2752/) to the
 **iPad 13-inch display** slot in App Store Connect, in filename order.
 
 | File | Caption | Feature |
 | --- | --- | --- |
 | `01-reading.png` | SimpleScripture / A simple Bible reader | KJV reading |
-| `02-search.png` | Search the Bible, / English and Greek | Bible search |
-| `03-commentary.png` | MHCC Commentary / Included | Matthew Henry's Concise Commentary |
-| `04-word-study.png` | Strong's Concordance / Word by Word | Strong's word study |
-| `05-library.png` | A library for / deeper study | Bookmarks, history and dictionary |
+| `02-interlinear.png` | Interlinear Greek / and Hebrew | John 3:16 with its Greek words |
+| `03-search.png` | Search the Bible, with / Greek and Hebrew too | Bible search |
+| `04-commentary.png` | MHCC Commentary / Included | Matthew Henry's Concise Commentary |
+| `05-word-study.png` | Strong's Concordance / Word by Word | Strong's word study |
+| `06-dictionary.png` | Greek and Hebrew / Dictionary | The page of ἀγάπη (G26) beside the Greek list |
+| `07-library.png` | A library for your / deeper study | Bookmarks, history and dictionary |
 
 Each upload file is a **2064 × 2752 portrait, opaque, 8-bit RGB PNG** with an
 embedded sRGB colour profile. This is an accepted size for the required iPad
 13-inch group. App Store Connect can scale this set for smaller iPad groups
 when the interface is consistent across sizes.
 
-[Preview all five images](preview-2064x2752.png).
+[Preview all seven images](preview-2064x2752.png).
 The preview, source captures and manifest are working files; upload only the
-five numbered images in the size folder.
+seven numbered images in the size folder.
 
 ## Artwork and editing
 
@@ -62,21 +64,18 @@ redistributed.
 
 ## Capture notes
 
-The sources were captured on an iPad Pro 13-inch (M5) simulator running
-iPadOS 27.2, in portrait and light appearance, with the status bar set to
-09:41 and full Wi-Fi/battery. The reading view uses Georgia at 24 points;
-commentary and word study use 32 points. Search and Library retain the
-app's system typography.
+The sources were captured on 30 December 2026 on an iPad Pro 13-inch (M5)
+simulator running iPadOS 27.3, from app 1.2.0 (build 20), in portrait and light
+appearance, with the status bar set to 09:41 and full Wi-Fi and battery. The
+reading view and the dictionary use Georgia at 24 points, the interlinear view 28,
+and commentary and word study 32. Search and Library use the system's type.
 
-The commentary image focuses on MHCC Genesis 1's opening passage. An earlier
-capture at 24 points exposed a literal `#1Jo 5:20|` reference marker farther
-down the commentary; increasing the app's font size kept that later text
-outside the delivered view. This is an existing content-formatting observation,
-not an app fix. No app source changes were made for these assets.
+At 24 points the commentary shows a raw reference marker, `#1Jo 5:20|`, in its
+second entry. At 32 that entry is below the screen.
 
 ## Apple guidance
 
-Checked 6 November 2026:
+Screenshot specifications checked 30 December 2026, the others 6 November 2026:
 
 - [Screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications):
   2064 × 2752 is accepted for the required iPad 13-inch display group;

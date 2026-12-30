@@ -5,22 +5,32 @@
     "headline": ["SimpleScripture", "A simple Bible reader"]
   },
   {
-    "id": "02-search",
+    "id": "02-interlinear",
+    "source": "interlinear.png",
+    "headline": ["Interlinear Greek", "and Hebrew"]
+  },
+  {
+    "id": "03-search",
     "source": "search.png",
     "headline": ["Search the Bible, with", "Greek and Hebrew too"]
   },
   {
-    "id": "03-commentary",
+    "id": "04-commentary",
     "source": "commentary.png",
     "headline": ["MHCC Commentary", "Included"]
   },
   {
-    "id": "04-word-study",
+    "id": "05-word-study",
     "source": "word-study.png",
     "headline": ["Strong's Concordance", "Word by Word"]
   },
   {
-    "id": "05-library",
+    "id": "06-dictionary",
+    "source": "dictionary.png",
+    "headline": ["Greek and Hebrew", "Dictionary"]
+  },
+  {
+    "id": "07-library",
     "source": "library.png",
     "headline": ["A library for your", "deeper study"]
   }
