@@ -2323,6 +2323,17 @@ final class ReadingWorkspaceModel {
         }
     }
 
+    /// The chapter alone, with the app's controls and the status bar out of the way.
+    /// Only the reference stays, as a small pill that ends it.
+    ///
+    /// It lasts through anything that stays in the Read tab, and ends on the way to
+    /// another (`AppSession.selectedWorkspace`). Never saved: every launch starts
+    /// with the controls showing.
+    private(set) var isFullscreen = false
+
+    func enterFullscreen() { isFullscreen = true }
+    func exitFullscreen() { isFullscreen = false }
+
     /// The study popup (Strong's / morph / footnote / lexicon), presented as a
     /// sheet by the reader rather than posted through `NotificationShowInfoPane`.
     var studyPopup: StudyPopup?

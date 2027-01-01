@@ -8052,6 +8052,15 @@ final class AppStateStoresTests: XCTestCase {
     private func withSearchResultRoute(
         _ body: (UserDefaults, ReadingWorkspaceModel) throws -> Void
     ) rethrows {
+        try withIsolatedRoute { standard, _, workspace in try body(standard, workspace) }
+    }
+
+    /// A session that can open links, and writes its history and its words to the
+    /// test's own defaults and not the app's.
+    @MainActor
+    private func withIsolatedRoute(
+        _ body: (UserDefaults, AppSession, ReadingWorkspaceModel) throws -> Void
+    ) rethrows {
         try withPreservedReadingKeysRethrowing { standard in
             let lastBible = standard.object(forKey: Defaults.lastBible)
             defer {
@@ -8077,11 +8086,17 @@ final class AppStateStoresTests: XCTestCase {
                 ),
                 notificationCenter: NotificationCenter()
             )
-            let session = AppSession(library: library, dismissKeyboard: {})
+            let session = AppSession(
+                library: library,
+                dictionary: DictionaryModel(store: DictionaryStore(
+                    defaults: defaults, moduleProvider: { nil }, moduleLoader: { _ in }
+                )),
+                dismissKeyboard: {}
+            )
             let workspace = ReadingWorkspaceModel(session: session)
             // Marks the session ready. Until then `open` only parks the URL.
             session.replayPendingURL()
-            try body(standard, workspace)
+            try body(standard, session, workspace)
         }
         NotificationCenter.default.post(name: .redisplayPrimaryBible, object: nil)
     }
@@ -9980,6 +9995,289 @@ final class AppStateStoresTests: XCTestCase {
                        "UIKit draws no effect for a scroll view with nothing in it.")
         XCTAssertFalse(view.strip.topEdgeEffect.isHidden)
         XCTAssertTrue(view.strip.bottomEdgeEffect.isHidden)
+    }
+
+    /// The blur closes upwards and comes back, and the strip under it stays where it is:
+    /// UIKit draws no effect for one that is not under the status bar.
+    @MainActor
+    func testTheStatusBarBlurClosesOverItsStrip() throws {
+        let view = StatusBarBlur.StripView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let scene = try XCTUnwrap(ReaderReferenceFit.appWindow?.windowScene)
+        let window = UIWindow(windowScene: scene)
+        window.addSubview(view)
+        view.layoutIfNeeded()
+        let strip = view.strip.frame
+        let open = view.strip.superview?.frame
+        XCTAssertGreaterThan(strip.height, 0, "The window has no status bar to blur.")
+        XCTAssertEqual(open?.height, strip.height)
+        XCTAssertEqual(view.strip.superview?.clipsToBounds, true,
+                       "Closed, it would still show all of the blur.")
+
+        view.isRaised = true
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.strip.superview?.frame.height, 0)
+        XCTAssertEqual(view.strip.frame, strip)
+
+        view.isRaised = false
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.strip.superview?.frame, open)
+    }
+
+    // MARK: Fullscreen
+
+    private func sum(_ live: EdgeInsets, _ padding: EdgeInsets) -> EdgeInsets {
+        EdgeInsets(top: live.top + padding.top, leading: live.leading + padding.leading,
+                   bottom: live.bottom + padding.bottom, trailing: live.trailing + padding.trailing)
+    }
+
+    /// The safe area and the padding together are what the chapter is laid out in, and
+    /// they never change: not as the bars go, in however many steps, and not as they
+    /// come back. Each case is MEASURED (iOS 27.3) but the last, a side bar that gives
+    /// its space up, which an iPhone Duo's was not seen to do.
+    func testTheChapterKeepsItsSpaceWhileTheBarsGoAndComeBack() {
+        func insets(_ top: CGFloat, _ bottom: CGFloat, _ trailing: CGFloat = 0) -> EdgeInsets {
+            EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: trailing)
+        }
+        let cases: [(String, CGSize, shown: EdgeInsets, steps: [EdgeInsets])] = [
+            ("iPhone 18 Pro", CGSize(width: 402, height: 874), insets(116, 83), [insets(116, 34)]),
+            ("iPad Pro 11-inch", CGSize(width: 834, height: 1210), insets(86, 20), [insets(64, 20)]),
+            ("iPad mini", CGSize(width: 756, height: 1158), insets(144, 20),
+             [insets(122, 20), insets(64, 20)]),
+            ("iPhone Duo", CGSize(width: 466, height: 678), insets(82, 34, 84), [insets(82, 34, 84)]),
+            ("A side bar", CGSize(width: 466, height: 678), insets(82, 34, 84), [insets(82, 34, 0)]),
+        ]
+        for (name, window, shown, steps) in cases {
+            var hold = ReaderInsetHold()
+            func check(_ live: EdgeInsets, _ when: String) {
+                XCTAssertEqual(sum(live, hold.padding(live: live, in: window)), shown,
+                               "\(name), \(when)")
+            }
+            XCTAssertEqual(hold.padding(live: steps[0], in: window), EdgeInsets(),
+                           "\(name): with the bars showing the safe area is the system's own.")
+
+            hold.hide(live: shown, in: window)
+            check(shown, "before the bars have gone")
+            for live in steps {
+                check(live, "as they go")
+                hold.measured(live: live, in: window)
+                check(live, "once measured")
+            }
+            hold.bringBack(live: steps.last!, in: window)
+            for live in steps.reversed() + [shown] { check(live, "as they come back") }
+            // Away again before they are all the way back.
+            hold.hide(live: steps[0], in: window)
+            check(steps.last!, "as they go a second time")
+            hold.bringBack(live: steps.last!, in: window)
+            hold.finish()
+            XCTAssertEqual(hold.phase, .shown)
+            XCTAssertEqual(hold.padding(live: shown, in: window), EdgeInsets(), name)
+        }
+    }
+
+    /// Turned in fullscreen, an iPhone's page keeps the space the tab bar had under it
+    /// and nothing else, and it holds still there as the bars come back. The insets are
+    /// MEASURED (iPhone 18 Pro, iOS 27.3), the turn's own included, which come before its
+    /// size and are not the bars going.
+    func testThePaddingSurvivesATurnOfAnIPhone() {
+        let portrait = CGSize(width: 402, height: 874)
+        let landscape = CGSize(width: 874, height: 402)
+        let hidden = EdgeInsets(top: 116, leading: 0, bottom: 34, trailing: 0)
+        let turning = EdgeInsets(top: 78, leading: 62, bottom: 20, trailing: 0)
+        let turned = EdgeInsets(top: 78, leading: 62, bottom: 20, trailing: 62)
+        let tabBar = EdgeInsets(top: 0, leading: 0, bottom: 49, trailing: 0)
+        var hold = ReaderInsetHold()
+        hold.hide(live: EdgeInsets(top: 116, leading: 0, bottom: 83, trailing: 0), in: portrait)
+        hold.measured(live: hidden, in: portrait)
+        hold.measured(live: turning, in: portrait)
+        XCTAssertEqual(hold.padding(live: turned, in: landscape), tabBar)
+        hold.measured(live: turned, in: landscape)
+        XCTAssertEqual(hold.padding(live: turned, in: landscape), tabBar)
+        XCTAssertEqual(hold.padding(live: hidden, in: portrait), tabBar, "Turned back.")
+
+        hold.bringBack(live: turned, in: landscape)
+        let back = EdgeInsets(top: 78, leading: 62, bottom: 69, trailing: 62)
+        XCTAssertEqual(sum(turned, hold.padding(live: turned, in: landscape)), back)
+        XCTAssertEqual(hold.padding(live: back, in: landscape), EdgeInsets())
+    }
+
+    /// Turned or resized in fullscreen, an iPad's page has the top it will have with the
+    /// bars back. An iPad mini has the reference on a second row in portrait and beside
+    /// the tabs in landscape. A floating window has no status bar, and a narrow one has
+    /// its tabs at the bottom and no second row. MEASURED (iOS 27.3).
+    func testThePaddingFollowsTheReferencesRowOnAnIPad() {
+        typealias Layout = (window: CGSize, floats: Bool, tabsAreOnTop: Bool, top: CGFloat,
+                            centre: CGPoint)
+        let portrait = CGSize(width: 756, height: 1158)
+        let landscape = CGSize(width: 1158, height: 756)
+        func place(_ layout: Layout) -> ReaderPill.Place {
+            ReaderPill.Place(width: layout.window.width, hasPadStatusBar: !layout.floats,
+                             tabsAreOnTop: layout.tabsAreOnTop)
+        }
+        func live(_ top: CGFloat) -> EdgeInsets {
+            EdgeInsets(top: top, leading: 0, bottom: 20, trailing: 0)
+        }
+        func check(_ name: String, from start: Layout, _ frame: CGRect, isLeading: Bool,
+                   tab: CGFloat?, to end: Layout, goesLeading: Bool) {
+            let pill = ReaderPill(
+                control: ReaderReferenceFrame(frame: frame, chevronInset: 18),
+                isLeading: isLeading, in: place(start), top: start.top, topInset: 32,
+                firstTabMinX: tab
+            )
+            XCTAssertEqual(pill.goesLeading(in: place(start)), isLeading, name)
+            XCTAssertEqual(pill.goesLeading(in: place(end)), goesLeading, name)
+
+            var hold = ReaderInsetHold()
+            hold.hide(live: live(start.top), in: start.window, rows: pill.rows(in: place(start)))
+            hold.measured(live: live(64), in: start.window)
+            XCTAssertEqual(64 + hold.padding(live: live(64), in: start.window).top, start.top, name)
+            XCTAssertEqual(
+                sum(live(64), hold.padding(live: live(64), in: end.window,
+                                           rows: pill.rows(in: place(end)))),
+                live(end.top), name
+            )
+            var insets = ReaderInsets()
+            insets.window = end.window
+            insets.live = live(64)
+            XCTAssertEqual(pill.centre(in: insets, top: end.top, place: place(end)), end.centre, name)
+        }
+        let oneRow: Layout = (landscape, false, true, 86, CGPoint(x: 156, y: 54))
+        let narrow: Layout = (CGSize(width: 375, height: 947), true, false, 64,
+                              CGPoint(x: 187.5, y: 32))
+        let wide: Layout = (CGSize(width: 783, height: 945), true, true, 118,
+                            CGPoint(x: 391.5, y: 86))
+        // The second row is 4 pt taller in some launches, and it is known in portrait.
+        for second in [CGFloat(54), 58] {
+            let twoRows: Layout = (portrait, false, true, 86 + second, CGPoint(x: 378, y: 54 + second))
+            let control = CGRect(x: 300, y: 32 + second, width: 156, height: 44)
+            check("Two rows to one", from: twoRows, control, isLeading: false, tab: 222,
+                  to: oneRow, goesLeading: true)
+            check("Two rows to a narrow window", from: twoRows, control, isLeading: false,
+                  tab: 222, to: narrow, goesLeading: false)
+        }
+        let twoRows: Layout = (portrait, false, true, 140, CGPoint(x: 378, y: 108))
+        check("One row to two", from: oneRow, CGRect(x: 66, y: 32, width: 180, height: 44),
+              isLeading: true, tab: 423, to: twoRows, goesLeading: false)
+        let inNarrow = CGRect(x: 178, y: 10, width: 126, height: 44)
+        check("A narrow window to full screen", from: narrow, inNarrow,
+              isLeading: false, tab: nil, to: oneRow, goesLeading: true)
+        check("A narrow window to a wide one", from: narrow, inNarrow,
+              isLeading: false, tab: nil, to: wide, goesLeading: false)
+    }
+
+    /// The bar's control coming back in a turned window does not change what the pill
+    /// knows of the window it began in.
+    func testAPillTurnedTwiceKeepsItsSecondRow() {
+        let portrait = ReaderPill.Place(width: 756, hasPadStatusBar: true, tabsAreOnTop: true)
+        let landscape = ReaderPill.Place(width: 1158, hasPadStatusBar: true, tabsAreOnTop: true)
+        var pill = ReaderPill(
+            control: ReaderReferenceFrame(
+                frame: CGRect(x: 300, y: 86, width: 156, height: 44), chevronInset: 18
+            ),
+            isLeading: false, in: portrait, top: 140, topInset: 32, firstTabMinX: 222
+        )
+        pill.isLeading = pill.goesLeading(in: landscape)
+        pill.centre = CGPoint(x: 156, y: 54)
+        pill.stayHere()
+        XCTAssertEqual(pill.control.frame, CGRect(x: 66, y: 32, width: 180, height: 44))
+        XCTAssertEqual(pill.rows(in: landscape).second, 0)
+        XCTAssertEqual(pill.rows(in: portrait).second, 54)
+    }
+
+    /// The pill starts where the bar's control is. In a turned iPhone it is as far over
+    /// the chapter's first line as it was, and in the middle.
+    func testThePillStandsOverTheFirstLineInATurnedWindow() {
+        let pill = ReaderPill(
+            control: ReaderReferenceFrame(
+                frame: CGRect(x: 131.5, y: 62, width: 139, height: 44), chevronInset: 14
+            ),
+            isLeading: false, in: ReaderPill.Place(width: 402), top: 116, topInset: 62,
+            firstTabMinX: nil
+        )
+        XCTAssertEqual(pill.centre, CGPoint(x: 201, y: 84))
+        XCTAssertEqual(pill.control.titleWidth, 95)
+        var insets = ReaderInsets()
+        insets.window = CGSize(width: 874, height: 402)
+        insets.live = EdgeInsets(top: 78, leading: 62, bottom: 20, trailing: 0)
+        let turned = ReaderPill.Place(width: 874)
+        XCTAssertFalse(pill.goesLeading(in: turned))
+        XCTAssertEqual(pill.centre(in: insets, top: 78, place: turned), CGPoint(x: 468, y: 46))
+    }
+
+    /// The reference gives way on a phone so that the bar can keep it in the middle, and
+    /// never on an iPad's own two layouts.
+    func testTheReferenceIsNarrowedOnlyOnAPhone() {
+        XCTAssertEqual(ReaderReferenceFit.titleWidths(barWidth: 402, isCompact: true), 95...98)
+        XCTAssertEqual(ReaderReferenceFit.titleWidths(barWidth: 390, isCompact: true), 86...86)
+        XCTAssertEqual(ReaderReferenceFit.titleWidths(barWidth: 834, isCompact: false),
+                       95...CGFloat.infinity)
+        XCTAssertEqual(ReaderReferenceFit.titleWidths(barWidth: 0, isCompact: true),
+                       95...CGFloat.infinity, "An iPhone turned on its side has room.")
+    }
+
+    /// Fullscreen ends on the way to any other tab, by whichever route, and lasts
+    /// through everything that stays in Read.
+    @MainActor
+    func testFullscreenEndsWithTheReadTabAndNotBefore() {
+        withIsolatedRoute { standard, session, workspace in
+            XCTAssertFalse(workspace.isFullscreen, "A launch starts with the controls showing.")
+
+            let leaving: [(String, @MainActor () -> Void)] = [
+                ("Library", { session.tabBarSelection = .library }),
+                ("Settings", { session.tabBarSelection = .settings }),
+                ("Search", { session.tabBarSelection = .search }),
+                ("Find all occurrences", { workspace.startStrongsSearch("H430") }),
+                ("Search on selected text", { workspace.searchSelection("beginning") }),
+                ("Open in Dictionary", {
+                    workspace.openInDictionary(LexiconEntryID(
+                        module: BundledModules.strongsHebrew, key: "00430"))
+                }),
+            ]
+            for (name, leave) in leaving {
+                session.selectedWorkspace = .read
+                workspace.enterFullscreen()
+                leave()
+                XCTAssertNotEqual(session.selectedWorkspace, .read, name)
+                XCTAssertFalse(workspace.isFullscreen, "\(name) left fullscreen on.")
+            }
+
+            session.selectedWorkspace = .read
+            workspace.enterFullscreen()
+            let staying: [(String, @MainActor () -> Void)] = [
+                ("The next chapter", { workspace.nextChapter() }),
+                ("A swipe back", { _ = workspace.page(.previous) }),
+                ("The commentary", { workspace.mode = .commentary }),
+                ("The Bible", { workspace.mode = .bible }),
+                ("View in Commentary", { workspace.showInCommentary(verse: 3) }),
+                ("A link", {
+                    XCTAssertTrue(session.open(URL(string: "sword://Bible/Genesis%207:3")!))
+                    XCTAssertEqual(standard.string(forKey: Defaults.lastRef), "Genesis 7")
+                }),
+                ("A popup", { workspace.presentVerseMenu(verse: 2) }),
+                ("A tap on the Read tab", { session.tabBarSelection = .read }),
+            ]
+            for (name, act) in staying {
+                act()
+                XCTAssertTrue(workspace.isFullscreen, "\(name) ended fullscreen.")
+            }
+            workspace.exitFullscreen()
+            XCTAssertFalse(workspace.isFullscreen)
+        }
+    }
+
+    /// It is not remembered, by its own key or the one an older version had.
+    @MainActor
+    func testFullscreenWritesNothing() {
+        withPreservedReadingKeys { standard in
+            standard.set(true, forKey: "fullscreenModePreference")
+            defer { standard.removeObject(forKey: "fullscreenModePreference") }
+            let workspace = ReadingWorkspaceModel(session: nil)
+            XCTAssertFalse(workspace.isFullscreen)
+            let before = standard.dictionaryRepresentation() as NSDictionary
+            workspace.enterFullscreen()
+            XCTAssertEqual(standard.dictionaryRepresentation() as NSDictionary, before)
+            workspace.exitFullscreen()
+            XCTAssertEqual(standard.dictionaryRepresentation() as NSDictionary, before)
+        }
     }
 
     /// Where ‹ reference › goes on an iPad: the tab bar's row only where the bar

@@ -1419,6 +1419,9 @@ final class AppSession {
                     readingWorkspace.currentSearchBookName
                 )
             }
+            // Fullscreen is the Read tab's alone. Left on, the tab bar would go from
+            // under the finger on the way back to Read.
+            if newValue != .read { readingWorkspace?.exitFullscreen() }
             workspaceSelection = newValue
         }
     }
