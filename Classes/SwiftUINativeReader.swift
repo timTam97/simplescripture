@@ -987,7 +987,8 @@ private extension View {
                          enabled: Bool) -> some View {
         simultaneousGesture(
             SpatialTapGesture().onEnded { tap in
-                guard !ReaderTextSelection.isShowing else { return }
+                guard !ReaderTextSelection.isShowing, !ReaderTextSelection.isPress
+                else { return }
                 pane.textTapped(glyphs.target(at: tap.location))
             },
             including: enabled ? .all : .none
@@ -1144,12 +1145,43 @@ enum ReaderTextSelection {
         rects.contains { $0.contains(point) }
     }
 
-    /// Whether a tap on a link belongs to a selection that is showing, which it
-    /// then puts away. The link must not open.
+    /// A finger has come down on text that can be selected.
+    static func touchBegan(_ touch: UITouch) {
+        lastTouch = touch
+        lastTouchBegan = touch.timestamp
+    }
+
+    /// Whether the tap being ended was held for long enough to select a word.
+    ///
+    /// iOS ends a press let go soon after that as a tap as well, and the selection
+    /// it makes may not be there to ask for yet: with the main thread busy, a 0.6 s
+    /// press both selected a word and opened its entry (issue #55). MEASURED (iOS
+    /// 27.3) with the app slowed: 7 presses in 7.
+    ///
+    /// By the touch's own times, which are when the finger came down and lifted
+    /// and not when the app got round to them, or a slow app would take a quick tap
+    /// for a press. A link can be opened with no touch, by VoiceOver, and a press
+    /// from before that says nothing about it.
+    static var isPress: Bool {
+        guard let lastTouch, lastTouch.phase == .ended,
+              ProcessInfo.processInfo.systemUptime - lastTouch.timestamp < 2
+        else { return false }
+        return lastTouch.timestamp - lastTouchBegan >= selectingPress
+    }
+
+    /// How long iOS has a finger rest on a word before it selects it.
+    private static let selectingPress: TimeInterval = 0.5
+    private static weak var lastTouch: UITouch?
+    private static var lastTouchBegan: TimeInterval = 0
+
+    /// Whether a tap on a link belongs to a selection, and the link must not open:
+    /// to the one it has just made, which stays, or to one that was showing, which
+    /// it puts away.
     ///
     /// Puts it away itself, though `putsSelectionAwayOnTap()` has for most taps:
     /// not for one inside the selection, nor for a link opened without a touch.
     static func takesLinkTap() -> Bool {
+        if isPress { return true }
         guard isShowing else { return false }
         putAway()
         return true
@@ -1189,6 +1221,7 @@ private struct SelectionDismissalTap: UIGestureRecognizerRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldReceive touch: UITouch) -> Bool {
+            ReaderTextSelection.touchBegan(touch)
             selectionAtTouchDown = ReaderTextSelection.isShowing
                 ? ReaderTextSelection.current : nil
             return selectionAtTouchDown != nil

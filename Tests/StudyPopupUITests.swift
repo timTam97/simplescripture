@@ -382,7 +382,12 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
 
     /// A press let go as soon as it has selected a word still ends as a tap. It
     /// does not put away the selection it made, nor one it made in place of
-    /// another.
+    /// another, and it opens nothing (issue #55).
+    ///
+    /// With the app slowed, iOS can take such a press for a tap itself: it draws the
+    /// selection and drops it, with nothing asked of the app. Then there is nothing
+    /// to judge, and the press is made again. An entry that opens is not that, and
+    /// fails at once.
     @MainActor
     func testAShortPressKeepsTheSelectionItMakes() {
         openGenesis1ToSelectText(versePerLine: true)
@@ -391,9 +396,12 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
             ("a word", created.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))),
             ("a word in another verse", otherVerse),
         ] {
-            point.press(forDuration: 0.6)
-            XCTAssertTrue(copy.waitForExistence(timeout: 15),
-                          "A short press on \(place) selected nothing.")
+            for _ in 0..<4 {
+                point.press(forDuration: 0.6)
+                if waitUntil(timeout: 4, { copy.exists || popup.exists }) { break }
+            }
+            XCTAssertFalse(popup.exists, "A short press on \(place) opened an entry.")
+            XCTAssertTrue(copy.exists, "A short press on \(place) selected nothing.")
             XCTAssertFalse(copy.waitForNonExistence(timeout: 2),
                            "A short press on \(place) put its own selection away.")
             XCTAssertFalse(popup.exists)
