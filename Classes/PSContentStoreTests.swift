@@ -14,23 +14,7 @@ import SQLite3
 
 final class PSContentStoreTests: XCTestCase {
 
-    // MARK: - Fixture plumbing
-
-    /// Derived from #filePath, so the tests read the committed fixtures rather than
-    /// anything in the simulator sandbox.
-    private static func fixtureDir() -> URL {
-        let thisFile = URL(fileURLWithPath: #filePath)
-        let repoRoot = thisFile.deletingLastPathComponent().deletingLastPathComponent()
-        return repoRoot.appendingPathComponent("Tests/Fixtures", isDirectory: true)
-    }
-
-    private func fixture(_ name: String) throws -> String {
-        let url = Self.fixtureDir().appendingPathComponent(name)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            throw XCTSkip("fixture \(name) is not present")
-        }
-        return text
-    }
+    // MARK: - Plumbing
 
     /// Report the first divergence rather than dumping two chapters of HTML.
     private func assertEqualHTML(_ actual: String, _ expected: String, _ label: String) {
@@ -238,7 +222,7 @@ final class PSContentStoreTests: XCTestCase {
     /// `vv{i}` anchors, the verse-menu links and the bookmark-highlight lookup, so an
     /// off-by-one here is a user-visible mis-scroll.
     func testAllChapterLoopCountersMatchTheCapturedFixture() throws {
-        let text = try fixture("chapter-loop-counters.tsv")
+        let text = try TestFixtures.text("chapter-loop-counters.tsv")
         var compared = 0
         for line in text.split(separator: "\n") where !line.hasPrefix("#") {
             let f = line.split(separator: "\t", omittingEmptySubsequences: false)
@@ -301,7 +285,7 @@ final class PSContentStoreTests: XCTestCase {
         for ref in ["Gen 1", "Ps 3", "Ps 119", "Matt 1", "John 3", "Gen 4", "Ps 23", "Rev 22"] {
             let result = try renderBody(module: "KJV", ref: ref, options: .allOn)
             let name = "KJV-\(ref.replacingOccurrences(of: " ", with: "_")).html"
-            assertEqualHTML(result.body, try fixture(name), name)
+            assertEqualHTML(result.body, try TestFixtures.text(name), name)
         }
     }
 
@@ -312,7 +296,7 @@ final class PSContentStoreTests: XCTestCase {
         for ref in ["Gen 1", "Ps 3", "Ps 119", "Matt 1", "John 3", "Gen 4", "Ps 23", "Rev 22"] {
             let result = try renderBody(module: "KJV", ref: ref, options: .allOff)
             let name = "KJV-\(ref.replacingOccurrences(of: " ", with: "_"))-alloff.html"
-            assertEqualHTML(result.body, try fixture(name), name)
+            assertEqualHTML(result.body, try TestFixtures.text(name), name)
         }
     }
 
@@ -325,7 +309,7 @@ final class PSContentStoreTests: XCTestCase {
             let options: PSChapterExpander.Options = suffix.isEmpty ? .allOn : .allOff
             let result = try renderBody(module: "MHCC", ref: ref, options: options, kind: .commentary)
             let name = "MHCC-\(ref.replacingOccurrences(of: " ", with: "_"))\(suffix).html"
-            assertEqualHTML(result.body, try fixture(name), name)
+            assertEqualHTML(result.body, try TestFixtures.text(name), name)
         }
     }
 
@@ -336,7 +320,7 @@ final class PSContentStoreTests: XCTestCase {
         let highlighted: Set<Int> = [1, 3, 6]
         let result = try renderBody(module: "KJV", ref: "Psalms 23", options: .allOn,
                                     highlight: { highlighted.contains($0) ? colour : nil })
-        assertEqualHTML(result.body, try fixture("KJV-Ps_23-highlighted.html"), "KJV-Ps_23-highlighted.html")
+        assertEqualHTML(result.body, try TestFixtures.text("KJV-Ps_23-highlighted.html"), "KJV-Ps_23-highlighted.html")
     }
 
     /// The counter is a loop counter, not a verse count: Gen 1's 31 verses yield
@@ -396,7 +380,7 @@ final class PSContentStoreTests: XCTestCase {
     /// "Genesis 1" — the string the app passes — renders, not just resolves.
     func testTheAppsOwnDefaultRefRenders() throws {
         let result = try renderBody(module: "KJV", ref: "Genesis 1", options: .allOn)
-        assertEqualHTML(result.body, try fixture("KJV-Gen_1.html"), "Genesis 1 via the app's own ref form")
+        assertEqualHTML(result.body, try TestFixtures.text("KJV-Gen_1.html"), "Genesis 1 via the app's own ref form")
         XCTAssertEqual(result.entryCount, 32)
     }
 
@@ -508,7 +492,7 @@ final class PSContentStoreTests: XCTestCase {
     func testDictionaryEntriesMatchFixtures() throws {
         let store = try store()
         for module in ["StrongsRealGreek", "StrongsRealHebrew", "Robinson"] {
-            let text = try fixture("\(module)-entries.txt")
+            let text = try TestFixtures.text("\(module)-entries.txt")
             // Blocks are "### key=<k>\n<entry>", entry running to the next marker.
             let blocks = text.components(separatedBy: "### key=").dropFirst()
             XCTAssertFalse(blocks.isEmpty, "\(module) fixture holds no blocks")
@@ -537,7 +521,7 @@ final class PSContentStoreTests: XCTestCase {
 
         // Parsed out of the committed fixture rather than restated here, so the
         // expected bodies stay tied to what the engine emitted.
-        let text = try fixture("KJV-footnote-attributes.txt")
+        let text = try TestFixtures.text("KJV-footnote-attributes.txt")
         var expected: [(passage: String, marker: String, body: String)] = []
         for block in text.components(separatedBy: "### footnote ").dropFirst() {
             let lines = block.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)

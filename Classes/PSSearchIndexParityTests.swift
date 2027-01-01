@@ -24,17 +24,7 @@ final class PSSearchIndexParityTests: XCTestCase {
     /// The engine's row count, which the digest's own header records.
     private static let expectedRowCount = 31102
 
-    // MARK: - Fixture
-
-    private static func fixtureURL(_ name: String) -> URL {
-        if let override = ProcessInfo.processInfo.environment["PSORACLE_FIXTURE_DIR"] {
-            return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent(name)
-        }
-        let thisFile = URL(fileURLWithPath: #filePath)
-        let repoRoot = thisFile.deletingLastPathComponent().deletingLastPathComponent()
-        return repoRoot.appendingPathComponent("Tests/Fixtures", isDirectory: true)
-            .appendingPathComponent(name)
-    }
+    // MARK: - Digest
 
     /// Must match the capture's own digest exactly — SHA-256 truncated to its
     /// leading 64 bits (a change detector, not a commitment; 2.7 MB rather than
@@ -96,10 +86,7 @@ final class PSSearchIndexParityTests: XCTestCase {
     /// The store-built index must equal the engine-built one the pre-work recorded,
     /// row for row, in order.
     func testStoreBuiltIndexMatchesTheEngineDigest() throws {
-        let url = Self.fixtureURL("search-index-KJV.digest")
-        guard let fixture = try? String(contentsOf: url, encoding: .utf8) else {
-            throw XCTSkip("search-index-KJV.digest not captured")
-        }
+        let fixture = try TestFixtures.text("search-index-KJV.digest")
         // Drop the four `#` header lines and the trailing newline's empty element.
         let expected = fixture.split(separator: "\n", omittingEmptySubsequences: true)
             .filter { !$0.hasPrefix("#") }

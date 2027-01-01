@@ -31,6 +31,8 @@
 		5A1F70B0000000000000CB04 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000CB03 /* PrivacyInfo.xcprivacy */; };
 		5A1F70B0000000000000CS02 /* PSContentStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000CS01 /* PSContentStoreTests.swift */; };
 		5A1F70B0000000000000F002 /* PersistedFormatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000F001 /* PersistedFormatTests.swift */; };
+		5A1F70B0000000000000FX02 /* TestFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000FX01 /* TestFixtures.swift */; };
+		5A1F70B0000000000000FX04 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000FX03 /* Fixtures */; };
 		5A1F70B0000000000000G002 /* PSBookmarkObject.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000G001 /* PSBookmarkObject.swift */; };
 		5A1F70B0000000000000H002 /* PSBookmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000H001 /* PSBookmark.swift */; };
 		5A1F70B0000000000000I002 /* PSBookmarkFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000I001 /* PSBookmarkFolder.swift */; };
@@ -152,6 +154,8 @@
 		5A1F70B0000000000000CB03 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = Resources/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5A1F70B0000000000000CS01 /* PSContentStoreTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSContentStoreTests.swift; path = Classes/PSContentStoreTests.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000F001 /* PersistedFormatTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PersistedFormatTests.swift; path = Classes/PersistedFormatTests.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000FX01 /* TestFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TestFixtures.swift; path = Classes/TestFixtures.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000FX03 /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Fixtures; path = Tests/Fixtures; sourceTree = "<group>"; };
 		5A1F70B0000000000000F003 /* SimpleScriptureTests-Bridging-Header.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = "SimpleScriptureTests-Bridging-Header.h"; path = "misc/SimpleScriptureTests-Bridging-Header.h"; sourceTree = "<group>"; };
 		5A1F70B0000000000000F010 /* SimpleScriptureTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SimpleScriptureTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A1F70B0000000000000G001 /* PSBookmarkObject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PSBookmarkObject.swift; path = Classes/PSBookmarkObject.swift; sourceTree = "<group>"; };
@@ -570,6 +574,8 @@
 				B22000000000000000000003 /* AppStateStoresTests.swift */,
 				B21000000000000000000003 /* URLRouterTests.swift */,
 				5A1F70B0000000000000F001 /* PersistedFormatTests.swift */,
+				5A1F70B0000000000000FX01 /* TestFixtures.swift */,
+				5A1F70B0000000000000FX03 /* Fixtures */,
 				5A1F70B0000000000000CS01 /* PSContentStoreTests.swift */,
 				5A1F70B0000000000000WAVE9T1 /* PSChapterDocumentParityTests.swift */,
 				5A1F70B0000000000000RS01 /* PSRefSemanticsTests.swift */,
@@ -732,6 +738,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A1F70B0000000000000FX04 /* Fixtures in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -802,6 +809,7 @@
 				B22000000000000000000013 /* AppStateStoresTests.swift in Sources */,
 				B21000000000000000000013 /* URLRouterTests.swift in Sources */,
 				5A1F70B0000000000000F002 /* PersistedFormatTests.swift in Sources */,
+				5A1F70B0000000000000FX02 /* TestFixtures.swift in Sources */,
 				5A1F70B0000000000000CS02 /* PSContentStoreTests.swift in Sources */,
 				5A1F70B0000000000000WAVE9T2 /* PSChapterDocumentParityTests.swift in Sources */,
 				5A1F70B0000000000000RS02 /* PSRefSemanticsTests.swift in Sources */,
