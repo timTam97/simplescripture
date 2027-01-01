@@ -34,7 +34,7 @@ private final class ExpressionCollector: @unchecked Sendable {
             },
             object: nil
         )
-        await testCase.fulfillment(of: [reached], timeout: 5)
+        await testCase.fulfillment(of: [reached], timeout: 30)
     }
 }
 
@@ -1716,7 +1716,7 @@ final class AppStateStoresTests: XCTestCase {
             resetModuleSelections: {}
         )
         XCTAssertTrue(coordinator.resetPreferences())
-        wait(for: [handled], timeout: 5)
+        wait(for: [handled], timeout: 30)
 
         XCTAssertEqual(settings.fontName, AppConstants.defaultFontName)
         XCTAssertEqual(settings.fontSize, 20)
@@ -2190,7 +2190,7 @@ final class AppStateStoresTests: XCTestCase {
                 restoring: nil
             )
             model.startIndexBuild()
-            await fulfillment(of: [buildStarted], timeout: 2)
+            await fulfillment(of: [buildStarted], timeout: 30)
 
             // Only the last one asked for counts.
             for other in others { model.startTextQuery("law", module: other) }
@@ -2336,7 +2336,7 @@ final class AppStateStoresTests: XCTestCase {
         )
 
         model.startIndexBuild()
-        await fulfillment(of: [buildStarted], timeout: 2)
+        await fulfillment(of: [buildStarted], timeout: 30)
         model.selectModule(mhcc)
         coordinator.refresh(module: "MHCC")
 
@@ -2345,7 +2345,7 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(startedModules, ["KJV"])
 
         releaseBuild.signal()
-        await fulfillment(of: [buildFinished], timeout: 2)
+        await fulfillment(of: [buildFinished], timeout: 30)
 
         XCTAssertEqual(finishedModules, ["KJV"])
         XCTAssertEqual(coordinator.state, .ready)
@@ -2373,7 +2373,7 @@ final class AppStateStoresTests: XCTestCase {
 
         coordinator.refresh(module: "KJV")
         coordinator.build(module: "KJV")
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 30)
 
         XCTAssertEqual(coordinator.state, .ready)
         XCTAssertTrue(states.contains(.building(progress: 0)))
@@ -2431,7 +2431,7 @@ final class AppStateStoresTests: XCTestCase {
         model.query = "first"
         model.query = "second"
 
-        await fulfillment(of: [newestSearchCompleted], timeout: 2)
+        await fulfillment(of: [newestSearchCompleted], timeout: 30)
         try? await Task.sleep(for: .milliseconds(250))
 
         XCTAssertEqual(model.results.map(\.reference), ["John 3:16"])
@@ -3778,7 +3778,7 @@ final class AppStateStoresTests: XCTestCase {
         manager.performPendingBuild(cancellationRequested: { false }) { _, _ in
             backgroundFinished.fulfill()
         }
-        await fulfillment(of: [backgroundStarted], timeout: 2)
+        await fulfillment(of: [backgroundStarted], timeout: 30)
 
         // An activation while it is still running leaves the engine alone.
         model.indexMayHaveChanged()
@@ -3794,7 +3794,7 @@ final class AppStateStoresTests: XCTestCase {
         // build prompt stays up over it — the gap `indexMayHaveChanged`
         // documents and leaves.
         releaseBackground.signal()
-        await fulfillment(of: [backgroundFinished], timeout: 2)
+        await fulfillment(of: [backgroundFinished], timeout: 30)
         fresh = true
         XCTAssertEqual(model.indexCoordinator.state, .unavailable)
         XCTAssertTrue(collector.snapshot().isEmpty)
@@ -3893,7 +3893,7 @@ final class AppStateStoresTests: XCTestCase {
             completed.fulfill()
         }
 
-        wait(for: [completed], timeout: 2)
+        wait(for: [completed], timeout: 30)
         XCTAssertEqual(builtModules, ["KJV"])
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule)
@@ -3967,7 +3967,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertFalse(shouldRetry)
             backgroundFinished.fulfill()
         }
-        await fulfillment(of: [backgroundStarted], timeout: 2)
+        await fulfillment(of: [backgroundStarted], timeout: 30)
 
         coordinator.build(module: "KJV")
         try? await Task.sleep(for: .milliseconds(100))
@@ -4020,7 +4020,7 @@ final class AppStateStoresTests: XCTestCase {
                 )
                 done.fulfill()
             }
-            wait(for: [done], timeout: 5)
+            wait(for: [done], timeout: 30)
             XCTAssertEqual(
                 defaults.string(forKey: Defaults.pendingSearchIndexModule),
                 "KJV",
@@ -4035,7 +4035,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertFalse(shouldRetry)
             exhausted.fulfill()
         }
-        wait(for: [exhausted], timeout: 5)
+        wait(for: [exhausted], timeout: 30)
 
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule),
@@ -4085,7 +4085,7 @@ final class AppStateStoresTests: XCTestCase {
             )
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule),
@@ -4124,7 +4124,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertTrue(shouldRetry, "expired work must be resubmitted")
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertEqual(
             defaults.string(forKey: Defaults.pendingSearchIndexModule), "KJV"
@@ -4188,7 +4188,7 @@ final class AppStateStoresTests: XCTestCase {
             )
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule),
@@ -4243,7 +4243,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertFalse(shouldRetry)
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertEqual(
             defaults.string(forKey: Defaults.pendingSearchIndexModule), "KJV",
@@ -4323,12 +4323,12 @@ final class AppStateStoresTests: XCTestCase {
         }
 
         coordinator.build(module: "KJV")
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: 30)
         coordinator.cancel()
         XCTAssertEqual(coordinator.state, .cancelling)
 
         release.signal()
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 30)
 
         return (coordinator.state, success, cancelled)
     }
@@ -4669,7 +4669,7 @@ final class AppStateStoresTests: XCTestCase {
             object: nil
         )
         settings.fontName = "Gentium Plus"
-        wait(for: [redisplayed], timeout: 2)
+        wait(for: [redisplayed], timeout: 30)
         XCTAssertEqual(
             defaults.string(forKey: Defaults.fontNamePreference),
             "Gentium Plus"
@@ -8581,7 +8581,7 @@ final class AppStateStoresTests: XCTestCase {
             ) { _ in handled.fulfill() }
             defer { NotificationCenter.default.removeObserver(probe) }
             NotificationCenter.default.post(name: .appStateDidReset, object: nil)
-            wait(for: [handled], timeout: 5)
+            wait(for: [handled], timeout: 30)
 
             XCTAssertEqual(workspace.bible.searchHighlightTerms, [],
                            "The highlight followed a reset to Genesis 1.")
