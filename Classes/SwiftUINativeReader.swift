@@ -908,10 +908,16 @@ struct ChapterTextView: View {
                 ReaderScrollSample(
                     offset: geometry.contentOffset.y + geometry.contentInsets.top,
                     contentHeight: geometry.contentSize.height,
-                    containerHeight: geometry.containerSize.height
+                    containerHeight: geometry.containerSize.height,
+                    isOffGutter: geometry.isOffGutter
                 )
             } action: { _, sample in
                 pane.scrollOffsetChanged(sample, from: surface)
+            }
+            // Apart from the offset's reports, of which the last in a frame can go
+            // missing: see `gutterChanged`.
+            .onScrollGeometryChange(for: Bool.self, of: \.isOffGutter) { _, isOff in
+                pane.gutterChanged(isOff: isOff, from: surface)
             }
             .onScrollPhaseChange { _, newPhase in
                 // A finger on the reader abandons any restore still in flight, which
@@ -1238,6 +1244,13 @@ extension UIResponder {
 
     @objc private func reportAsFirstResponder() {
         Self.reportedFirstResponder = self
+    }
+}
+
+private extension ScrollGeometry {
+    /// Whether the chapter is shifted sideways, which no finger can do to it.
+    var isOffGutter: Bool {
+        contentSize.width > 0 && abs(contentOffset.x + contentInsets.leading) > 1
     }
 }
 

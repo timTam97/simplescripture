@@ -180,6 +180,8 @@ struct ReaderScrollSample: Equatable {
     var offset: CGFloat
     var contentHeight: CGFloat
     var containerHeight: CGFloat
+    /// Whether the chapter is shifted sideways: see `ReaderPaneModel.gutterChanged`.
+    var isOffGutter = false
 
     /// The largest `offset` this geometry can reach.
     var maxOffset: CGFloat { max(0, contentHeight - containerHeight) }
@@ -460,7 +462,9 @@ final class ReaderPaneModel {
     @ObservationIgnored private var verseToShow = 0
     /// Suppresses the transient scroll callbacks a size change produces, so a
     /// mid-transition offset is not mistaken for the user scrolling.
-    @ObservationIgnored private var isRestoringAfterTransition = false
+    @ObservationIgnored private var isRestoringAfterTransition = false {
+        didSet { if !isRestoringAfterTransition { putBackOnGutter() } }
+    }
     /// Which size change the suppression above belongs to. `restoreAfterSizeChange`
     /// clears the flag from a deferred hop, and only if no newer transition has
     /// started — so two rotations in quick succession cannot have the first one's
@@ -544,6 +548,9 @@ final class ReaderPaneModel {
     /// dead zone as well, which `lastScrollOffset` leaves out. nil until this
     /// scroll view has reported on this chapter. `scroll(toOffset:)` reads it.
     @ObservationIgnored private var reportedSample: ReaderScrollSample?
+
+    /// Whether the chapter is shifted sideways (`gutterChanged`).
+    @ObservationIgnored private var isOffGutter = false
     /// The chapter `document` holds, which is how a report is told from one
     /// about the chapter before it.
     @ObservationIgnored private var renderedRef: String?
@@ -907,6 +914,7 @@ final class ReaderPaneModel {
             scrollPosition = ScrollPosition(idType: Int.self)
             scrollSurface += 1
             reportedSample = nil
+            isOffGutter = false
             // Persisted HERE because nothing else will. A scroll view that starts at
             // the top publishes no offset change and no new topmost verse, so the keys
             // would keep the position in the chapter being left — and `setToPreviousChapter`
@@ -1110,6 +1118,45 @@ final class ReaderPaneModel {
         scrollPosition.isPositionedByUser = true
     }
 
+    /// The chapter has been shifted sideways, or put back.
+    ///
+    /// Only SwiftUI shifts it, by using an offset a second time, raw
+    /// (`scroll(toOffset:)`), which leaves the chapter a top inset too far on as
+    /// well. Taking the offset out on landing is too late where both come in one
+    /// frame, and the report that would show it is the one that goes missing.
+    /// MEASURED (iOS 27.3, iPad Pro 11-inch, the app slowed), at a launch whose saved
+    /// offset was past the end of the rows laid out so far: content offsets (-20,
+    /// 315), reported, and (0, 319), not, in 7 ms. The chapter stayed hard against
+    /// the edge of the screen until the app was left. SEEN on Xcode Cloud too.
+    ///
+    /// This has an observer of its own, which has nothing else to say in that
+    /// frame. The place to go back to is the last one reported.
+    func gutterChanged(isOff: Bool, from surface: Int) {
+        guard surface == scrollSurface else { return }
+        isOffGutter = isOff
+        putBackOnGutter()
+    }
+
+    /// In a hop, once the layout pass is over. A size change moves the chapter
+    /// sideways on its way, and asks for its place itself: what is left is put
+    /// right when it ends.
+    private func putBackOnGutter() {
+        guard isOffGutter else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.isOffGutter, !self.isRestoringAfterTransition
+            else { return }
+            if self.verseLanding != nil {
+                self.requestLandingRow()
+                return
+            }
+            let offset = self.outstandingOffsetRestore
+                ?? self.reportedSample.map { max(0, $0.offset) }
+                ?? self.lastScrollOffset
+            self.takeOffsetOutOfScrollPosition()
+            self.scrollPosition.scrollTo(y: offset)
+        }
+    }
+
     // MARK: Verse position
 
     func setVerseToShow(_ verse: Int) {
@@ -1311,6 +1358,8 @@ final class ReaderPaneModel {
             reportedSample = nil
             return
         }
+        // Nor is this where the reader is: see `gutterChanged`.
+        guard !sample.isOffGutter else { return }
         // Ahead of the suppression below. Where the scroll view IS does not
         // depend on whether the pane is taking its reports for scrolls, and an
         // offset scroll that has arrived during a size change has arrived.

@@ -5035,6 +5035,76 @@ final class AppStateStoresTests: XCTestCase {
         }
     }
 
+    /// A chapter SwiftUI has shifted sideways is put back where it was, and the place
+    /// it was shifted to is not saved (`gutterChanged`).
+    ///
+    /// In the real scroll view, moved as SwiftUI moves it when it uses a restored
+    /// offset a second time: to that offset with neither inset, in one step. SwiftUI
+    /// does it only now and then, at a launch on a slow machine. Both with the offset
+    /// still in the position and with it taken out, and with a size change under way,
+    /// which has the chapter put back as it ends.
+    @MainActor
+    func testAChapterShiftedSidewaysIsPutBack() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        try withPreservedPanePositionKeys { _, _ in
+            for (isHeld, isResizing) in [(false, false), (true, false), (false, true)] {
+                let pane = ReaderPaneModel(mode: .bible)
+                pane.versePerLine = false
+                pane.textStyle = ChapterTextRenderer.Style(
+                    fontName: "Georgia", fontSize: 28, lineSpacingMultiple: 1.4
+                )
+                // A paragraph a verse.
+                pane.document = ChapterDocument(verses: (1...120).map {
+                    ChapterVerse(number: $0, runs: [InlineRun(
+                        text: "\u{00B6}In the beginning God created the heaven and the "
+                            + "earth, and so on and so forth for a while."
+                    )])
+                })
+                let window = UIWindow(windowScene: scene)
+                window.rootViewController = UIHostingController(
+                    rootView: ChapterTextView(pane: pane)
+                )
+                window.isHidden = false
+                defer { window.isHidden = true }
+                func scrollView(in view: UIView) -> UIScrollView? {
+                    if let view = view as? UIScrollView { return view }
+                    return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+                }
+                func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
+                settle()
+                let scroll = try XCTUnwrap(scrollView(in: window))
+                let inset = scroll.adjustedContentInset
+                XCTAssertGreaterThan(min(inset.top, inset.left), 8, "There is no inset to lose.")
+
+                pane.scrollPosition.scrollTo(y: 700)
+                settle()
+                if isHeld {
+                    pane.scrollPosition.scrollTo(y: 700)
+                    settle()
+                }
+                XCTAssertEqual(pane.scrollPosition.y, isHeld ? 700 : nil)
+                let place = CGPoint(x: -inset.left, y: 700 - inset.top)
+                XCTAssertEqual(scroll.contentOffset, place)
+                let saved = UserDefaults.standard.string(forKey: "bibleScrollPosition")
+                XCTAssertEqual(saved, "700")
+
+                if isResizing { pane.prepareForSizeChange() }
+                scroll.contentOffset = CGPoint(x: 0, y: 700)
+                settle()
+                if isResizing { pane.restoreAfterSizeChange(widthChanged: false) }
+                settle()
+                let what = "offset held: \(isHeld), resizing: \(isResizing)"
+                XCTAssertEqual(scroll.contentOffset.x, place.x, accuracy: 0.5, what)
+                XCTAssertEqual(scroll.contentOffset.y, place.y, accuracy: 2, what)
+                XCTAssertEqual(UserDefaults.standard.string(forKey: "bibleScrollPosition"),
+                               saved, what)
+                XCTAssertNil(pane.scrollPosition.y, "It can be used again: \(what)")
+            }
+        }
+    }
+
     /// A row's text looks the same whichever draws it, the row or the copy over it
     /// (`drawsTallText(_:lineSpacing:)`), to the pixel. The row is what a finger, a
     /// selection and a link go by, so a copy a line out would show one word and open
