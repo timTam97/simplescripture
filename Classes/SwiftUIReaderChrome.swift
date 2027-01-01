@@ -407,6 +407,26 @@ enum ReaderReferenceFit {
     /// The second row's height (MEASURED on an iPad mini, iOS 27.3: 54, and 58 in some
     /// launches).
     static let secondRowHeight: CGFloat = 54
+    /// What an iPad's status bar gives up: 32 pt with it and 10 without (MEASURED on an
+    /// iPad Pro 11-inch, an iPad Air 11-inch and an iPad mini, iOS 27.3).
+    static let padStatusBarSpace: CGFloat = 22
+    /// The tab bar's width at the default text size, for a window that had none on top.
+    static let defaultTabsWidth: CGFloat = 312.5
+    /// What the bar needs on both sides of a reference in its centre, the chevrons
+    /// included, with two buttons after it: 130 pt a side, and 44 of the control's own
+    /// (MEASURED, iPhone 18 Pro, iOS 27.3).
+    static let besideTitle: CGFloat = 304
+
+    /// How narrow and how wide the reference can be between the chevrons. On a phone
+    /// that keeps the control in the middle beside Full Screen and •••: a little wider, the
+    /// bar put it against the book switch, 51 pt to the left, and it came back to the
+    /// middle in the commentary, which has no •••.
+    static func titleWidths(barWidth: CGFloat, isCompact: Bool) -> ClosedRange<CGFloat> {
+        guard isCompact, barWidth > 0 else { return 95...CGFloat.infinity }
+        // The widest reference, "2 Sam 23:38", shrunk as far as it is allowed to be.
+        let room = max(82, barWidth - besideTitle)
+        return min(95, room)...room
+    }
 
     /// The x of the bar's first leading item.
     ///
@@ -505,6 +525,9 @@ struct TabBarRow: Equatable {
     var firstTabMinX: CGFloat?
     /// The workspace's corners: where the system's window controls show.
     var cornerInsets = RectangleCornerInsets()
+    /// The bar's width, or 0 where the workspace has something beside it: a turned
+    /// iPhone has room to spare, and an iPhone Duo's buttons are down that side.
+    var width: CGFloat = 0
 }
 
 extension View {
@@ -522,6 +545,12 @@ private struct TabBarRowReader: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                let sides = proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
+                return sides == 0 ? proxy.size.width : 0
+            } action: { width in
+                row.width = width
+            }
             .onGeometryChange(for: CGSize.self, of: \.size) { _ in
                 refreshTabBarEdge()
             }
@@ -671,12 +700,15 @@ struct ReaderInsetHold: Equatable {
         case returning
     }
 
-    /// The bars' part in the padding for a window of another size.
+    /// What the bars will take above the chapter when they are back in a window turned or
+    /// resized since, each 0 where there is none.
     struct Rows: Equatable {
-        /// Whether the tabs are at the top, as on an iPad.
-        var tabsAreOnTop = false
-        /// The height of the bar's second row, or 0 where it has none.
+        /// What an iPad's status bar gives up as it goes. An iPhone's leaves its space.
+        var statusBar: CGFloat = 0
+        /// The bar's second row.
         var second: CGFloat = 0
+        /// Whether the tabs are at the top: on an iPad, at a regular width.
+        var tabsAreOnTop = false
     }
 
     private(set) var phase = Phase.shown
@@ -684,16 +716,15 @@ struct ReaderInsetHold: Equatable {
     private var held = EdgeInsets()
     private var window = CGSize.zero
     private var rows = Rows()
-    /// What the bars gave up in that window, its second row apart.
-    private var carried = EdgeInsets()
+    /// What the tab bar gave up under the chapter.
+    private var tabBar: CGFloat = 0
 
     func padding(live: EdgeInsets, in window: CGSize, rows: Rows = Rows()) -> EdgeInsets {
         guard phase != .shown else { return EdgeInsets() }
         guard isMeasured(in: window) else {
             guard phase == .hidden else { return EdgeInsets() }
-            var padding = carried
-            padding.top += rows.second
-            return padding
+            return EdgeInsets(top: rows.statusBar + rows.second, leading: 0,
+                              bottom: rows.tabsAreOnTop ? 0 : tabBar, trailing: 0)
         }
         return EdgeInsets(
             top: max(0, held.top - live.top),
@@ -720,19 +751,16 @@ struct ReaderInsetHold: Equatable {
 
     /// The bars' space changed: they can take more than one layout pass to go.
     ///
-    /// Only what the tab bar's side gave up is carried to a window of another size. The
-    /// rest is that window's own: an iPhone's top changes with the way it is held, and
-    /// an iPhone Duo's side bar can be on the other side.
+    /// Only the tab bar's space is carried to a window of another size. An iPhone's top
+    /// changes with the way it is held, and an iPhone Duo's side bar can change sides.
     mutating func measured(live: EdgeInsets, in window: CGSize) {
         // A turn gives its insets before its size, and some of them are larger. Bars
         // that go only make them smaller.
         guard phase == .hidden, isMeasured(in: window),
               live.top <= held.top, live.bottom <= held.bottom,
-              live.leading <= held.leading, live.trailing <= held.trailing else { return }
-        let padding = padding(live: live, in: window)
-        carried = rows.tabsAreOnTop
-            ? EdgeInsets(top: max(0, padding.top - rows.second), leading: 0, bottom: 0, trailing: 0)
-            : EdgeInsets(top: 0, leading: 0, bottom: padding.bottom, trailing: 0)
+              live.leading <= held.leading, live.trailing <= held.trailing,
+              !rows.tabsAreOnTop else { return }
+        tabBar = padding(live: live, in: window).bottom
     }
 
     func isMeasured(in window: CGSize) -> Bool {
@@ -792,6 +820,18 @@ struct ReaderReferenceFrame: Equatable {
 struct ReaderPill: Equatable {
     static let controlHeight: CGFloat = 44
 
+    /// The window a pill is in, as far as it decides where the bar's control goes.
+    struct Place: Equatable {
+        var width: CGFloat
+        /// An iPad's, over a window as tall as the screen. A floating one has none.
+        var hasPadStatusBar = false
+        /// On an iPad at a regular width.
+        var tabsAreOnTop = false
+        var cornerInsets = RectangleCornerInsets()
+    }
+
+    /// Each pill is a view of its own: appearing is what sends the bars away.
+    let id: Int
     /// The bar's control.
     var control: ReaderReferenceFrame
     /// The bar's slot it will come back to. What decides it (`ReaderReferenceFit`)
@@ -799,30 +839,67 @@ struct ReaderPill: Equatable {
     var isLeading: Bool
     var isSmall = false
     var centre: CGPoint
-    /// As the pill was made: the window, its top inset, and the first tab's edge, which
-    /// is nil where the tabs are not at the top.
-    private let window: CGSize
-    private let topInset: CGFloat
-    private let firstTabMinX: CGFloat?
+    /// As the pill was made.
+    private let start: Place
+    private let startedLeading: Bool
+    private let startWidth: CGFloat
+    private let tabsWidth: CGFloat
     /// The control's width in the leading slot.
     private let leadingWidth: CGFloat
-    private let startedLeading: Bool
+    /// The height of the bar's second row, where it has one.
+    private let secondRow: CGFloat
     /// From the pill's middle down to where the chapter begins.
     private let heightOverText: CGFloat
 
-    init(control: ReaderReferenceFrame, isLeading: Bool, insets: ReaderInsets,
-         topInset: CGFloat, firstTabMinX: CGFloat?) {
+    /// - Parameters:
+    ///   - top: where the chapter begins.
+    ///   - topInset: the window's own, where the bar's first row begins.
+    init(id: Int = 0, control: ReaderReferenceFrame, isLeading: Bool, in place: Place,
+         top: CGFloat, topInset: CGFloat, firstTabMinX: CGFloat?) {
+        self.id = id
         self.control = control
         self.isLeading = isLeading
-        self.topInset = topInset
-        self.firstTabMinX = firstTabMinX
-        window = insets.window
+        start = place
         startedLeading = isLeading
-        leadingWidth = ReaderReferenceFit.leadingSlotWidth(
-            measured: control.frame.width, inLeadingSlot: isLeading
-        )
+        startWidth = control.frame.width
+        tabsWidth = firstTabMinX.map { place.width - 2 * $0 } ?? ReaderReferenceFit.defaultTabsWidth
+        leadingWidth = place.tabsAreOnTop
+            ? ReaderReferenceFit.leadingSlotWidth(measured: startWidth, inLeadingSlot: isLeading)
+            : ReaderReferenceFit.defaultLeadingWidth
+        secondRow = place.tabsAreOnTop && !isLeading
+            ? control.frame.minY - topInset
+            : ReaderReferenceFit.secondRowHeight
         centre = control.centre
-        heightOverText = insets.live.top - centre.y
+        heightOverText = top - centre.y
+    }
+
+    /// Whether the control will be beside the tabs in a window turned or resized since.
+    /// The tab bar is centred, and no wider for it.
+    func goesLeading(in place: Place) -> Bool {
+        guard place.tabsAreOnTop else { return false }
+        if start.tabsAreOnTop, abs(place.width - start.width) < 1 { return startedLeading }
+        return ReaderReferenceFit.fitsLeading(
+            referenceWidth: leadingWidth,
+            firstTabMinX: (place.width - tabsWidth) / 2,
+            cornerInsets: place.cornerInsets
+        )
+    }
+
+    /// The bar's rows as they will be in such a window.
+    func rows(in place: Place) -> ReaderInsetHold.Rows {
+        ReaderInsetHold.Rows(
+            statusBar: place.hasPadStatusBar ? ReaderReferenceFit.padStatusBarSpace : 0,
+            second: place.tabsAreOnTop && !goesLeading(in: place) ? secondRow : 0,
+            tabsAreOnTop: place.tabsAreOnTop
+        )
+    }
+
+    /// Where the pill goes in such a window: over the first line, as it was.
+    func centre(in insets: ReaderInsets, top: CGFloat, place: Place) -> CGPoint {
+        let middle = (insets.live.leading + insets.window.width - insets.live.trailing) / 2
+        let leading = ReaderReferenceFit.leadingStart(cornerInsets: place.cornerInsets)
+            + ReaderReferenceFit.modeSwitchWidth + ReaderReferenceFit.itemSpacing + leadingWidth / 2
+        return CGPoint(x: goesLeading(in: place) ? leading : middle, y: top - heightOverText)
     }
 
     /// Back to the bar's control, and its size.
@@ -833,40 +910,10 @@ struct ReaderPill: Equatable {
 
     /// Takes the bar's control to be coming back where the pill is now.
     mutating func stayHere() {
-        let width = leadingWidth - (isLeading ? 0 : ReaderReferenceFit.leadingSlotAllowance)
+        let width = isLeading == startedLeading ? startWidth
+            : isLeading ? leadingWidth : leadingWidth - ReaderReferenceFit.leadingSlotAllowance
         control.frame = CGRect(x: centre.x - width / 2, y: centre.y - Self.controlHeight / 2,
                                width: width, height: Self.controlHeight)
-    }
-
-    /// Whether the control will be beside the tabs in a window turned or resized since.
-    /// The tab bar is centred, and no wider for it.
-    func goesLeading(in window: CGSize, cornerInsets: RectangleCornerInsets) -> Bool {
-        guard let firstTabMinX else { return false }
-        guard abs(window.width - self.window.width) >= 1 else { return startedLeading }
-        return ReaderReferenceFit.fitsLeading(
-            referenceWidth: leadingWidth,
-            firstTabMinX: firstTabMinX + (window.width - self.window.width) / 2,
-            cornerInsets: cornerInsets
-        )
-    }
-
-    func rows(isLeading: Bool) -> ReaderInsetHold.Rows {
-        guard firstTabMinX != nil else { return ReaderInsetHold.Rows() }
-        return ReaderInsetHold.Rows(
-            tabsAreOnTop: true,
-            second: isLeading ? 0 : startedLeading
-                ? ReaderReferenceFit.secondRowHeight
-                : control.frame.minY - topInset
-        )
-    }
-
-    /// Where the pill goes in such a window: over the first line, as it was.
-    func centre(in insets: ReaderInsets, top: CGFloat,
-                cornerInsets: RectangleCornerInsets) -> CGPoint {
-        let middle = (insets.live.leading + insets.window.width - insets.live.trailing) / 2
-        let leading = ReaderReferenceFit.leadingStart(cornerInsets: cornerInsets)
-            + ReaderReferenceFit.modeSwitchWidth + ReaderReferenceFit.itemSpacing + leadingWidth / 2
-        return CGPoint(x: isLeading ? leading : middle, y: top - heightOverText)
     }
 }
 
@@ -992,6 +1039,10 @@ struct ReaderScreen: View {
                                 makeReferencePicker: {
                                     makeReferencePicker(reading: reading)
                                 },
+                                titleWidths: ReaderReferenceFit.titleWidths(
+                                    barWidth: tabBarRow.width, isCompact: !tabsAreOnTop
+                                ),
+                                isTight: !tabsAreOnTop,
                                 inLeadingSlot: referenceGoesLeading,
                                 widthChanged: referenceWidthChanged,
                                 frameChanged: referenceFrameChanged
@@ -1103,17 +1154,17 @@ struct ReaderScreen: View {
                 GeometryReader { proxy in
                     let origin = proxy.frame(in: .global).origin
                     ReaderReferencePill(chrome: chrome, pill: pill,
+                                        isReturning: !reading.isFullscreen,
                                         exit: reading.exitFullscreen)
                         // Out here, for the pill's own measurements to follow it.
                         .dynamicTypeSize(pill.control.textSize)
                         .position(x: pill.centre.x - origin.x, y: pill.centre.y - origin.y)
                 }
                 .ignoresSafeArea()
-                // On its way back the bar's own buttons are under it, and take the taps.
-                .allowsHitTesting(barsAreHidden)
                 .accessibilityHidden(!barsAreHidden)
                 // The bars go once it is drawn over the bar's control, full size.
                 .onAppear(perform: hideBars)
+                .id(pill.id)
             }
         }
         // Out here: inside the stack it did nothing on an iPhone (MEASURED, iOS 27.3).
@@ -1139,18 +1190,30 @@ struct ReaderScreen: View {
     private func enterFullscreen() {
         guard pill == nil else { return hideBars() }
         pill = ReaderPill(
-            control: bars.reference, isLeading: referenceGoesLeading, insets: bars.insets,
+            id: barChanges, control: bars.reference, isLeading: referenceGoesLeading,
+            in: place(in: bars.insets.window), top: bars.insets.live.top,
             topInset: ReaderReferenceFit.appWindow?.safeAreaInsets.top ?? 0,
-            firstTabMinX: horizontalSizeClass == .regular ? tabBarRow.firstTabMinX : nil
+            firstTabMinX: tabsAreOnTop ? tabBarRow.firstTabMinX : nil
         )
     }
 
-    /// The bar's rows as they will be back in `window`.
+    private var tabsAreOnTop: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
+
+    private func place(in window: CGSize) -> ReaderPill.Place {
+        // Either way round: in a turn the screen's own size can come after the window's.
+        let screen = ReaderReferenceFit.appWindow?.windowScene?.screen.bounds.size ?? window
+        return ReaderPill.Place(
+            width: window.width,
+            hasPadStatusBar: UIDevice.current.userInterfaceIdiom == .pad
+                && [screen.width, screen.height].contains { abs($0 - window.height) < 1 },
+            tabsAreOnTop: tabsAreOnTop, cornerInsets: tabBarRow.cornerInsets
+        )
+    }
+
     private func rows(in window: CGSize) -> ReaderInsetHold.Rows {
-        guard let pill else { return ReaderInsetHold.Rows() }
-        return pill.rows(isLeading: pill.goesLeading(
-            in: window, cornerInsets: tabBarRow.cornerInsets
-        ))
+        pill?.rows(in: place(in: window)) ?? ReaderInsetHold.Rows()
     }
 
     private func hideBars() {
@@ -1205,6 +1268,8 @@ struct ReaderScreen: View {
     }
 
     private func barsAreBack() {
+        // Full Screen was tapped as they came to rest: the pill has more to do.
+        guard !reading.isFullscreen else { return }
         tabBarRow.firstTabMinX = ReaderReferenceFit.floatingTabBarLeadingEdge()
         let inLeadingSlot = pill?.isLeading ?? false
         insetHold.finish()
@@ -1232,15 +1297,15 @@ struct ReaderScreen: View {
         guard barsAreHidden else { return }
         insetHold.measured(live: insets.live, in: insets.window)
         guard var moved = pill else { return }
-        let corners = tabBarRow.cornerInsets
-        moved.isLeading = moved.goesLeading(in: insets.window, cornerInsets: corners)
+        let place = place(in: insets.window)
+        moved.isLeading = moved.goesLeading(in: place)
         if insetHold.isMeasured(in: insets.window) {
             moved.centre = moved.control.centre
         } else {
             let padding = insetHold.padding(live: insets.live, in: insets.window,
                                             rows: rows(in: insets.window))
             moved.centre = moved.centre(in: insets, top: insets.live.top + padding.top,
-                                        cornerInsets: corners)
+                                        place: place)
         }
         if moved != pill { pill = moved }
     }
@@ -1437,6 +1502,11 @@ private struct ReadingModePicker: View {
 private struct ReaderReferenceControl: View {
     let chrome: ReaderChromeModel
     let makeReferencePicker: () -> ReferencePickerView
+    /// How narrow and how wide the reference can be (`ReaderReferenceFit.titleWidths`).
+    let titleWidths: ClosedRange<CGFloat>
+    /// Whether the chevrons stand closer to the reference and the glass, as they have to
+    /// beside two buttons on a phone.
+    let isTight: Bool
     /// The slot this instance was placed in, carried with each width it reports:
     /// the bar pads the chevrons differently in the two (`ReaderReferenceFit`).
     let inLeadingSlot: Bool
@@ -1451,7 +1521,7 @@ private struct ReaderReferenceControl: View {
     var body: some View {
         @Bindable var chrome = chrome
 
-        HStack(spacing: 4) {
+        HStack(spacing: isTight ? 0 : 4) {
             Button {
                 chrome.onPreviousChapter?()
             } label: {
@@ -1469,15 +1539,14 @@ private struct ReaderReferenceControl: View {
             Button {
                 chrome.isPresentingReferencePicker = true
             } label: {
-                Text(chrome.title)
-                    .font(.headline)
-                    // As in the pill, which is not to twitch as verses go by.
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    // A floor rather than a fixed width, so a long reference and larger
-                    // Dynamic Type sizes can grow instead of truncating.
-                    .frame(minWidth: 95)
+                // A floor rather than a fixed width, so a long reference and larger
+                // Dynamic Type sizes can grow instead of truncating.
+                ClampedWidth(widths: titleWidths) {
+                    Text(chrome.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(Text(chrome.accessibilityReference))
@@ -1518,7 +1587,7 @@ private struct ReaderReferenceControl: View {
         // drew nothing (observed on device, iOS 27). Not `.interactive()`: the
         // pill holds three buttons, each with its own press state, and an
         // interactive glass would answer a tap on any of them as one.
-        .padding(.horizontal, 10)
+        .padding(.horizontal, isTight ? 6 : 10)
         .frame(height: ReaderPill.controlHeight)
         .glassEffect(.regular, in: .capsule)
         // Its width as laid out, the pill included: what the leading slot has to
@@ -1543,16 +1612,41 @@ private struct ReaderReferenceControl: View {
     }
 }
 
+/// Gives its one view the width it asks for, within limits. A frame with a minimum and a
+/// maximum takes all it is offered, up to the maximum.
+private struct ClampedWidth: Layout {
+    let widths: ClosedRange<CGFloat>
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let ideal = view.sizeThatFits(.unspecified)
+        let offered = min(ideal.width, proposal.width ?? .infinity)
+        return CGSize(width: min(max(offered, widths.lowerBound), widths.upperBound),
+                      height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews,
+                       cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                              proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// The reference in fullscreen (`ReaderPill`). Full size it is the bar's ‹ reference ›
 /// to the pixel; small it is the reference alone, and a tap on it brings the bars back.
 private struct ReaderReferencePill: View {
     let chrome: ReaderChromeModel
     let pill: ReaderPill
+    /// On its way back it looks like the bar's control and is used as one: the bar takes
+    /// no taps yet, and they went through to the words under it.
+    let isReturning: Bool
     let exit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Wide enough for most references, so that it seldom changes as verses go by.
-    @ScaledMetric(relativeTo: .headline) private var smallWidth: CGFloat = 100
+    /// Wide enough for 93% of the Bible's references, so that it seldom changes as
+    /// verses go by. Not with fixed-width digits: the pill is to match the bar's control,
+    /// and with them an iPad Pro's had no room beside the tabs from Psalms 119:100 on.
+    @ScaledMetric(relativeTo: .headline) private var smallWidth: CGFloat = 108
     @State private var titleWidth: CGFloat = 0
 
     /// How much smaller than its own size the bar draws the reference.
@@ -1562,22 +1656,29 @@ private struct ReaderReferencePill: View {
     }
 
     var body: some View {
-        Button(action: exit) {
-            ZStack {
-                if reduceMotion {
-                    // The one fades into the other, and neither changes shape.
-                    capsule(isSmall: false).opacity(pill.isSmall ? 0 : 1)
-                    capsule(isSmall: true).opacity(pill.isSmall ? 1 : 0)
-                } else {
-                    capsule(isSmall: pill.isSmall)
-                }
+        ZStack {
+            if reduceMotion {
+                // The one fades into the other, and neither changes shape.
+                capsule(isSmall: false).opacity(pill.isSmall ? 0 : 1)
+                capsule(isSmall: true).opacity(pill.isSmall ? 1 : 0)
+            } else {
+                capsule(isSmall: pill.isSmall)
             }
-            // What a finger has to hit, whatever is drawn.
-            .frame(height: ReaderPill.controlHeight)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("ReaderExitFullScreen"))
+        // What a finger has to hit, whatever is drawn.
+        .frame(height: ReaderPill.controlHeight)
+        .contentShape(.rect)
+        // Not a `Button`: what a tap is for depends on where it lands.
+        .gesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
+            tapped(fromMiddle: tap.location.x - pill.centre.x)
+        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, exit)
+        // The book's whole name as well: Judges and Jude are both "Jud" in the title.
+        .accessibilityLabel(
+            Text("\(Text("ReaderExitFullScreen")), \(Text(chrome.accessibilityReference))")
+        )
         .accessibilityValue(Text(chrome.title))
         .accessibilityIdentifier("reading.exit-fullscreen")
         .accessibilityAction(.escape, exit)
@@ -1591,16 +1692,27 @@ private struct ReaderReferencePill: View {
         }
     }
 
+    private func tapped(fromMiddle distance: CGFloat) {
+        if !isReturning {
+            exit()
+        } else if abs(distance) <= pill.control.titleWidth / 2 {
+            chrome.isPresentingReferencePicker = true
+        } else if distance < 0, chrome.isPreviousEnabled {
+            chrome.onPreviousChapter?()
+        } else if distance > 0, chrome.isNextEnabled {
+            chrome.onNextChapter?()
+        }
+    }
+
     private func capsule(isSmall: Bool) -> some View {
         Text(chrome.title)
             .font(.headline)
-            .monospacedDigit()
             .fixedSize()
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { titleWidth = $0 }
             // The bar shrinks a reference it has no room for, by `minimumScaleFactor`,
             // which does not animate: the text was cut off and drawn twice.
             .scaleEffect(isSmall ? 1 : barScale)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .frame(minWidth: isSmall ? smallWidth : pill.control.frame.width)
             .frame(height: isSmall ? 30 : ReaderPill.controlHeight)
             .glassEffect(.regular, in: .capsule)

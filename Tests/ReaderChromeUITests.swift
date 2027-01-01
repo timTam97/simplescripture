@@ -145,13 +145,14 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
     func testOnlyTheStatusBarBlursTheChapter() throws {
         selectGenesisChapter(1)
         let bar = app.navigationBars.firstMatch.frame
-        let next = app.buttons["reading.next-chapter"].frame
-        let fullScreen = app.buttons["reading.fullscreen"].frame
+        let modeSwitch = app.descendants(matching: .any)["reading.mode"].firstMatch.frame
+        let previous = app.descendants(matching: .any)["reading.previous-chapter"]
+            .firstMatch.frame
         let width = app.windows.firstMatch.frame.width
         // Clear of the glass, whose edges bend and shade what is behind them.
         let betweenTheButtons = CGRect(
-            x: next.maxX + 14, y: bar.minY + 2,
-            width: fullScreen.minX - next.maxX - 28, height: bar.height - 4
+            x: modeSwitch.maxX + 12, y: bar.minY + 2,
+            width: previous.minX - modeSwitch.maxX - 24, height: bar.height - 4
         )
         XCTAssertGreaterThan(betweenTheButtons.width, 20, "The buttons leave no gap to look in.")
 
@@ -174,6 +175,30 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         XCTAssertGreaterThan(underTheBar, 0.9, "The first line under the bar is blurred.")
         XCTAssertLessThan(overTheClock, 0.7, "The text under the status bar is not blurred.")
         XCTAssertGreaterThan(overTheClock, 0.02, "No text reached the top of the screen.")
+    }
+
+    /// In fullscreen the status bar goes and its blur with it: the battery is not drawn
+    /// over an empty top of the page, and text that reaches the top is as crisp there as
+    /// anywhere. On an iPhone only, by where the battery is.
+    @MainActor
+    func testFullscreenTakesTheStatusBarAndItsBlur() throws {
+        selectGenesisChapter(1)
+        let width = app.windows.firstMatch.frame.width
+        let battery = CGRect(x: width - 80, y: 18, width: 60, height: 28)
+        XCTAssertGreaterThan(try PagePixels(app.screenshot()).ink(in: battery), 0.5,
+                             "There is no status bar to hide.")
+        enterFullscreen()
+        XCTAssertLessThan(try PagePixels(app.screenshot()).ink(in: battery), 0.1,
+                          "The status bar is showing in fullscreen.")
+
+        var atTheTop = 0.0
+        for _ in 0..<3 {
+            dragTheReaderUp(times: 1)
+            atTheTop = max(atTheTop, try PagePixels(app.screenshot()).ink(in: CGRect(
+                x: 80, y: 0, width: width / 2 - 150, height: 18
+            )))
+        }
+        XCTAssertGreaterThan(atTheTop, 0.9, "The top of the page is blurred in fullscreen.")
     }
 
     /// A screenshot, asked how strong the ink in a part of it is.
@@ -572,11 +597,18 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         _ = try restingText()
         let verse = try XCTUnwrap(pill.value as? String)
         XCTAssertNotEqual(verse, "Gen 2:1")
+        let number = try XCTUnwrap(verse.split(separator: ":").last.flatMap { Int($0) })
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             turnTheDevice(to: orientation)
             _ = try restingText()
             assertOnlyThePillShows()
             XCTAssertEqual(pill.value as? String, verse, "The turn moved the reader.")
+            // By the text as well, which the title can be wrong about. The chapter begins
+            // 32 pt under the pill's middle; part-way down a verse, its number is above.
+            let top = pill.frame.midY + 30
+            let first = try verseNumbersInTheReader().first { $0.frame.minY >= top }?.verse
+            XCTAssertTrue([number, number + 1].contains(first),
+                          "Verse \(first.map(String.init) ?? "none") is at the top, not \(number).")
         }
         // The bars come back to a page turned since they went, which has their space
         // ready for them: an iPad mini has one row of them here and two in portrait.
@@ -585,6 +617,23 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         leaveFullscreen()
         XCTAssertEqual(try restingText(), turned, "Leaving moved the turned page.")
         XCTAssertEqual(app.buttons["reading.reference-picker"].value as? String, verse)
+    }
+
+    /// The reference can be used as soon as it looks like itself again. A double tap near
+    /// the end of the pill leaves fullscreen and then lands on the chevron coming out from
+    /// under the finger. It used to go through to the word under the bar.
+    @MainActor
+    func testTheReferenceTakesATapOnItsWayBack() throws {
+        app.launchArguments += ["-vplPreference_KJV", "YES"]
+        try openLink("Genesis 3", query: nil)
+        enterFullscreen()
+        let pill = app.buttons["reading.exit-fullscreen"].frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: pill.maxX - 2, dy: pill.midY)).doubleTap()
+        let reference = app.buttons["reading.reference-picker"]
+        XCTAssertTrue(reference.waitForExistence(timeout: 5), "The first tap did not leave.")
+        XCTAssertEqual(reference.value as? String, "Gen 4:1", "The second tap was lost.")
+        XCTAssertFalse(app.descendants(matching: .any)["study.popup"].firstMatch.exists)
     }
 
     /// Leaving Read from fullscreen leaves it: Search comes up with its tabs, and so

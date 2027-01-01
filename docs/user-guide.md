@@ -49,6 +49,16 @@ study, and **Open in Dictionary** shows the word's own page in the
 With words selected, a tap anywhere on the page puts the selection away and
 opens nothing. Tap again to open an entry.
 
+### Full screen
+
+Tap the button with two arrows at the top of the page to read with the app's
+controls and the clock out of the way. The text stays exactly where it is. The
+reference stays too, as a small label above the first line you are reading: tap it
+to bring the controls back. With VoiceOver, a two-finger Z does the same.
+
+You can still swipe between chapters, turn the device and open words. Full screen
+ends when you go to another tab, and the app always opens with its controls showing.
+
 ### Interlinear
 
 **Interlinear** shows the Hebrew, Aramaic or Greek behind each verse of the KJV.
