@@ -183,6 +183,8 @@
 // new v1.3.3 strings:
 "VoiceOverPreviousChapterButton" = "Previous Chapter";
 "VoiceOverNextChapterButton" = "Next Chapter";
+"ReaderFullScreen" = "Full Screen";
+"ReaderExitFullScreen" = "Exit Full Screen";
 "VoiceOverHistoryAndSearchButton" = "History and Search";
 "PreferencesModulePreferencesTitle" = "Module Preferences";
 

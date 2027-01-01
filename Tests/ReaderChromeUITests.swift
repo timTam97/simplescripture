@@ -145,14 +145,13 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
     func testOnlyTheStatusBarBlursTheChapter() throws {
         selectGenesisChapter(1)
         let bar = app.navigationBars.firstMatch.frame
-        let modeSwitch = app.descendants(matching: .any)["reading.mode"].firstMatch.frame
-        let previous = app.descendants(matching: .any)["reading.previous-chapter"]
-            .firstMatch.frame
+        let next = app.buttons["reading.next-chapter"].frame
+        let fullScreen = app.buttons["reading.fullscreen"].frame
         let width = app.windows.firstMatch.frame.width
         // Clear of the glass, whose edges bend and shade what is behind them.
         let betweenTheButtons = CGRect(
-            x: modeSwitch.maxX + 12, y: bar.minY + 2,
-            width: previous.minX - modeSwitch.maxX - 24, height: bar.height - 4
+            x: next.maxX + 14, y: bar.minY + 2,
+            width: fullScreen.minX - next.maxX - 28, height: bar.height - 4
         )
         XCTAssertGreaterThan(betweenTheButtons.width, 20, "The buttons leave no gap to look in.")
 
@@ -505,6 +504,185 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
             try assertDrawnThroughout(paragraph, fontSize: size, start: "Jeremiah 51:1",
                                       next: "Jeremiah 51:59", query: nil)
         }
+    }
+
+    // MARK: - Fullscreen
+    //
+    // These run on an iPad as well. On an iPhone XCTest now and then waits a minute for
+    // the app to be idle after the tab bar goes (see CLAUDE.md); nothing is wrong then.
+
+    /// Only the controls go in fullscreen. Every piece of text on the page has the same
+    /// frame before, during and after, at the top of a chapter, in the middle and at its
+    /// foot, and the reference names the same verse.
+    @MainActor
+    func testFullscreenLeavesTheTextWhereItIs() throws {
+        for (name, isVersePerLine, query) in [
+            ("a row per verse", true, nil), ("flowing text", false, nil),
+            ("the commentary", true, "type=commentary"),
+        ] as [(String, Bool, String?)] {
+            // No words to tap: a link a word makes every look at the page a slow one.
+            app.launchArguments += ["-vplPreference_KJV", isVersePerLine ? "YES" : "NO",
+                                    "-strongsPreference_KJV", "NO"]
+            try openLink("Genesis 3", query: query)
+            for place in ["the top", "the middle", "the foot"] {
+                switch place {
+                case "the middle": dragTheReaderUp(times: 1)
+                case "the foot": for _ in 0..<7 { app.swipeUp(velocity: 5000) }
+                default: break
+                }
+                let before = try restingText()
+                XCTAssertFalse(before.isEmpty, "\(name) shows no text at \(place).")
+                let reference = try XCTUnwrap(
+                    app.buttons["reading.reference-picker"].value as? String
+                )
+
+                enterFullscreen()
+                XCTAssertEqual(try restingText(), before,
+                               "Entering moved \(name) at \(place).")
+                XCTAssertEqual(app.buttons["reading.exit-fullscreen"].value as? String, reference)
+                leaveFullscreen()
+                XCTAssertEqual(try restingText(), before,
+                               "Leaving moved \(name) at \(place).")
+                XCTAssertEqual(app.buttons["reading.reference-picker"].value as? String, reference)
+            }
+        }
+    }
+
+    /// Fullscreen lasts through a chapter swipe and a turn of the device, on the verse
+    /// being read, and its pill can be tapped in either.
+    @MainActor
+    func testFullscreenLastsThroughASwipeAndATurn() throws {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        app.launchArguments += ["-vplPreference_KJV", "YES", "-rotationLockedPosition", "0"]
+        try openLink("Genesis 1", query: nil)
+        enterFullscreen()
+        let pill = app.buttons["reading.exit-fullscreen"]
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6))
+        middle.press(forDuration: 0.05,
+                     thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.6)),
+                     withVelocity: .fast, thenHoldForDuration: 0)
+        let paged = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "Gen 2:1"), object: pill
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [paged], timeout: 5), .completed,
+                       "The swipe did not turn the page: \(pill.value ?? "").")
+        assertOnlyThePillShows()
+
+        dragTheReaderUp(times: 1)
+        _ = try restingText()
+        let verse = try XCTUnwrap(pill.value as? String)
+        XCTAssertNotEqual(verse, "Gen 2:1")
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            turnTheDevice(to: orientation)
+            _ = try restingText()
+            assertOnlyThePillShows()
+            XCTAssertEqual(pill.value as? String, verse, "The turn moved the reader.")
+        }
+        // The bars come back to a page turned since they went, which has their space
+        // ready for them: an iPad mini has one row of them here and two in portrait.
+        turnTheDevice(to: .landscapeLeft)
+        let turned = try restingText()
+        leaveFullscreen()
+        XCTAssertEqual(try restingText(), turned, "Leaving moved the turned page.")
+        XCTAssertEqual(app.buttons["reading.reference-picker"].value as? String, verse)
+    }
+
+    /// Leaving Read from fullscreen leaves it: Search comes up with its tabs, and so
+    /// does Read on the way back.
+    @MainActor
+    func testFindingAllOccurrencesFromFullscreenShowsTheTabs() throws {
+        app.launchArguments += [
+            "-vplPreference_KJV", "YES", "-strongsPreference_KJV", "YES",
+            "-strongsUnderlinePreference_KJV", "NO", "-strongsInvisiblePreference_KJV", "YES",
+        ]
+        try openLink("Genesis 1", query: nil)
+        enterFullscreen()
+        strongsWordLink("pslink://strongsword/H07225").tap()
+        let findAll = app.buttons["study.find-all"]
+        XCTAssertTrue(findAll.waitForExistence(timeout: 10), "The word opened no entry.")
+        findAll.tap()
+        XCTAssertTrue(app.buttons["search.options"].waitForExistence(timeout: 10),
+                      "Search did not open.")
+        XCTAssertTrue(app.buttons["Library"].firstMatch.isHittable, "Search has no tabs.")
+        selectTab("Read")
+        XCTAssertTrue(app.buttons["reading.mode"].waitForExistence(timeout: 5),
+                      "Read came back without its controls.")
+        XCTAssertFalse(app.buttons["reading.exit-fullscreen"].exists)
+        XCTAssertTrue(app.buttons["Library"].firstMatch.isHittable)
+    }
+
+    @MainActor
+    private func enterFullscreen() {
+        let button = app.buttons["reading.fullscreen"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "There is no Full Screen button.")
+        button.tap()
+        XCTAssertTrue(app.buttons["reading.exit-fullscreen"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["reading.mode"].waitForNonExistence(timeout: 5))
+        assertOnlyThePillShows()
+    }
+
+    @MainActor
+    private func leaveFullscreen() {
+        app.buttons["reading.exit-fullscreen"].tap()
+        for name in ["reading.mode", "reading.fullscreen", "reading.reference-picker"] {
+            XCTAssertTrue(app.buttons[name].wait(for: \.isHittable, toEqual: true, timeout: 5),
+                          "\(name) did not come back.")
+        }
+        XCTAssertTrue(app.buttons["reading.exit-fullscreen"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Library"].firstMatch.isHittable, "The tabs did not come back.")
+    }
+
+    @MainActor
+    private func assertOnlyThePillShows(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.buttons["reading.exit-fullscreen"].isHittable, file: file, line: line)
+        for name in ["reading.mode", "reading.fullscreen", "reading.reference-picker",
+                     "reading.next-chapter"] {
+            XCTAssertFalse(app.buttons[name].exists, "\(name) is showing.", file: file, line: line)
+        }
+        XCTAssertFalse(readingOverflowButton.exists, "The ••• button is showing.",
+                       file: file, line: line)
+        let tab = app.buttons["Library"].firstMatch
+        XCTAssertFalse(tab.exists && tab.isHittable, "The tabs are showing.", file: file, line: line)
+    }
+
+    /// Opens a chapter by a link, which launches the app again with its arguments.
+    @MainActor
+    private func openLink(_ reference: String, query: String?) throws {
+        app.terminate()
+        app.launchArguments += ["-bibleScrollPosition", "0", "-commentaryScrollPosition", "0"]
+        var link = URLComponents()
+        link.scheme = "sword"
+        link.host = "Bible"
+        link.path = "/\(reference)"
+        link.query = query
+        app.open(try XCTUnwrap(link.url))
+        XCTAssertTrue(app.buttons["reading.reference-picker"].waitForExistence(timeout: 20))
+    }
+
+    /// Every piece of the page's text with where it is, once two looks agree.
+    @MainActor
+    private func restingText() throws -> [String] {
+        func look() throws -> [String] {
+            var found: [String] = []
+            func collect(_ element: XCUIElementSnapshot, inReader: Bool) {
+                let inReader = inReader || element.identifier == "reading.chapter-content"
+                if inReader, [.staticText, .link].contains(element.elementType) {
+                    found.append("\(element.label.prefix(40)) \(element.frame)")
+                }
+                element.children.forEach { collect($0, inReader: inReader) }
+            }
+            collect(try app.snapshot(), inReader: false)
+            return found
+        }
+        var last = try look()
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.5)
+            let now = try look()
+            if now == last { return now }
+            last = now
+        }
+        XCTFail("The page did not come to rest.")
+        return last
     }
 
     // MARK: - Helpers

@@ -13,7 +13,9 @@
 //    (`ReaderReferenceFit`); otherwise they keep `.principal`, on a second row.
 //  - Per-module display toggles go in a `ToolbarOverflowMenu`, declared only
 //    when the active module has some: a module with none gets no ••• button.
-//  - Navigation and workspace controls stay visible while reading.
+//  - Navigation and workspace controls stay visible while reading: nothing but the
+//    Full Screen button hides them, and the chapter does not move when they go
+//    (`ReaderInsetHold`, `ReaderPill`).
 //  - The chapter is blurred under the status bar alone (`StatusBarBlur`), and
 //    crisp from there down, beside and behind the bar's glass controls.
 //
@@ -402,6 +404,9 @@ enum ReaderReferenceFit {
     /// "Gen 1:11" and with "Psa 119:156", one of the longest titles: both sit
     /// inside the title's 95 pt floor.
     static let defaultLeadingWidth: CGFloat = 180
+    /// The second row's height (MEASURED on an iPad mini, iOS 27.3: 54, and 58 in some
+    /// launches).
+    static let secondRowHeight: CGFloat = 54
 
     /// The x of the bar's first leading item.
     ///
@@ -460,10 +465,7 @@ enum ReaderReferenceFit {
     /// second row, where it always shows.
     @MainActor
     static func floatingTabBarLeadingEdge() -> CGFloat? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive })
-                ?? scenes.first,
-              let window = scene.keyWindow ?? scene.windows.first,
+        guard let window = appWindow,
               let tabBarController = tabBarController(in: window.rootViewController)
         else { return nil }
         let frames = tabBarController.tabs
@@ -474,6 +476,13 @@ enum ReaderReferenceFit {
               frames.allSatisfy({ $0.midY < window.bounds.midY })
         else { return nil }
         return frames.map(\.minX).min()
+    }
+
+    @MainActor
+    static var appWindow: UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.keyWindow ?? scene?.windows.first
     }
 
     @MainActor
@@ -570,6 +579,9 @@ private struct TabBarRowReader: ViewModifier {
 /// (MEASURED). It must also stay AFTER the reader in the hierarchy: a tap on the
 /// selected Read tab scrolls the FIRST scroll view in the tab (see `readerPanes`).
 struct StatusBarBlur: UIViewRepresentable {
+    /// Whether the blur is away, with the status bar.
+    var isHidden = false
+
     /// Where the blur ends, given the window's top safe-area inset.
     ///
     /// Beside a sensor housing the inset runs well past the clock, and Safari stops
@@ -583,6 +595,12 @@ struct StatusBarBlur: UIViewRepresentable {
 
     final class StripView: UIView {
         let strip = UIScrollView()
+        private let shutter = UIView()
+        /// Closed upwards over the blur. Hiding the effect, or fading what holds it,
+        /// took it off in one frame (MEASURED, iOS 27.3).
+        var isRaised = false {
+            didSet { setNeedsLayout() }
+        }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -596,7 +614,9 @@ struct StatusBarBlur: UIViewRepresentable {
             strip.leftEdgeEffect.isHidden = true
             strip.bottomEdgeEffect.isHidden = true
             strip.rightEdgeEffect.isHidden = true
-            addSubview(strip)
+            shutter.clipsToBounds = true
+            shutter.addSubview(strip)
+            addSubview(shutter)
         }
 
         @available(*, unavailable)
@@ -617,10 +637,10 @@ struct StatusBarBlur: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             // The WINDOW's inset. This view's own includes an iPad's tab bar.
-            strip.frame = CGRect(
-                x: 0, y: 0, width: bounds.width,
-                height: StatusBarBlur.height(topInset: window?.safeAreaInsets.top ?? 0)
-            )
+            let height = StatusBarBlur.height(topInset: window?.safeAreaInsets.top ?? 0)
+            shutter.frame = CGRect(x: 0, y: 0, width: bounds.width,
+                                   height: isRaised ? 0 : height)
+            strip.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
             // Content of its own size, though there is none to draw: UIKit hides the
             // effect of a scroll view whose content is empty (MEASURED, iOS 27.3).
             strip.contentSize = strip.bounds.size
@@ -628,7 +648,234 @@ struct StatusBarBlur: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> StripView { StripView() }
-    func updateUIView(_ view: StripView, context: Context) {}
+    func updateUIView(_ view: StripView, context: Context) {
+        guard view.isRaised != isHidden else { return }
+        view.isRaised = isHidden
+        context.animate { view.layoutIfNeeded() }
+    }
+}
+
+/// Keeps the chapter exactly where it is while the bars go and while they come back.
+///
+/// The chapter's margins and the reader's size hook (`ReaderScreen.readerPanes`) both
+/// come from the safe area, which the bars are part of. So whatever the bars stop
+/// taking is put back as padding, worked out in the same layout pass as the safe area
+/// itself: the two together never change, and nothing under them is laid out again.
+struct ReaderInsetHold: Equatable {
+    enum Phase {
+        /// The bars are there, and there is no padding.
+        case shown
+        case hidden
+        /// The bars are on their way back. The padding goes as they take their space
+        /// again, not before.
+        case returning
+    }
+
+    /// The bars' part in the padding for a window of another size.
+    struct Rows: Equatable {
+        /// Whether the tabs are at the top, as on an iPad.
+        var tabsAreOnTop = false
+        /// The height of the bar's second row, or 0 where it has none.
+        var second: CGFloat = 0
+    }
+
+    private(set) var phase = Phase.shown
+    /// The safe area to keep, and the window it belongs to.
+    private var held = EdgeInsets()
+    private var window = CGSize.zero
+    private var rows = Rows()
+    /// What the bars gave up in that window, its second row apart.
+    private var carried = EdgeInsets()
+
+    func padding(live: EdgeInsets, in window: CGSize, rows: Rows = Rows()) -> EdgeInsets {
+        guard phase != .shown else { return EdgeInsets() }
+        guard isMeasured(in: window) else {
+            guard phase == .hidden else { return EdgeInsets() }
+            var padding = carried
+            padding.top += rows.second
+            return padding
+        }
+        return EdgeInsets(
+            top: max(0, held.top - live.top),
+            leading: max(0, held.leading - live.leading),
+            bottom: max(0, held.bottom - live.bottom),
+            trailing: max(0, held.trailing - live.trailing)
+        )
+    }
+
+    mutating func hide(live: EdgeInsets, in window: CGSize, rows: Rows = Rows()) {
+        hold(live: live, in: window, rows: rows)
+        phase = .hidden
+    }
+
+    mutating func bringBack(live: EdgeInsets, in window: CGSize, rows: Rows = Rows()) {
+        guard phase == .hidden else { return }
+        hold(live: live, in: window, rows: rows)
+        phase = .returning
+    }
+
+    mutating func finish() {
+        phase = .shown
+    }
+
+    /// The bars' space changed: they can take more than one layout pass to go.
+    ///
+    /// Only what the tab bar's side gave up is carried to a window of another size. The
+    /// rest is that window's own: an iPhone's top changes with the way it is held, and
+    /// an iPhone Duo's side bar can be on the other side.
+    mutating func measured(live: EdgeInsets, in window: CGSize) {
+        // A turn gives its insets before its size, and some of them are larger. Bars
+        // that go only make them smaller.
+        guard phase == .hidden, isMeasured(in: window),
+              live.top <= held.top, live.bottom <= held.bottom,
+              live.leading <= held.leading, live.trailing <= held.trailing else { return }
+        let padding = padding(live: live, in: window)
+        carried = rows.tabsAreOnTop
+            ? EdgeInsets(top: max(0, padding.top - rows.second), leading: 0, bottom: 0, trailing: 0)
+            : EdgeInsets(top: 0, leading: 0, bottom: padding.bottom, trailing: 0)
+    }
+
+    func isMeasured(in window: CGSize) -> Bool {
+        abs(window.width - self.window.width) < 1 && abs(window.height - self.window.height) < 1
+    }
+
+    private mutating func hold(live: EdgeInsets, in window: CGSize, rows: Rows) {
+        let padding = padding(live: live, in: window, rows: rows)
+        held = EdgeInsets(
+            top: live.top + padding.top, leading: live.leading + padding.leading,
+            bottom: live.bottom + padding.bottom, trailing: live.trailing + padding.trailing
+        )
+        self.window = window
+        self.rows = rows
+    }
+}
+
+/// The reader's safe area and the size of the window round it.
+struct ReaderInsets: Equatable {
+    var live = EdgeInsets()
+    var window = CGSize.zero
+
+    init() {}
+
+    init(_ proxy: GeometryProxy) {
+        live = proxy.safeAreaInsets
+        window = CGSize(
+            width: proxy.size.width + live.leading + live.trailing,
+            height: proxy.size.height + live.top + live.bottom
+        )
+    }
+}
+
+/// The bar's ‹ reference › control as it was last laid out, in the window.
+struct ReaderReferenceFrame: Equatable {
+    var frame = CGRect.zero
+    /// From the control's edge to the middle of the chevron beside it. The bar pads
+    /// the chevrons differently in its two slots.
+    var chevronInset: CGFloat = 0
+    /// The bar stops growing its text before the largest sizes.
+    var textSize = DynamicTypeSize.large
+
+    var centre: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+
+    /// The room the reference has between the chevrons. The bar can be short of it, and
+    /// then the text is drawn smaller.
+    var titleWidth: CGFloat { max(0, frame.width - 4 * chevronInset + 12) }
+}
+
+/// What ‹ reference › shrinks to in fullscreen. It is drawn over the screen and not in
+/// the bar, which lays its items out again as the others leave. MEASURED (iOS 27.3)
+/// with the control itself shrinking in the bar: an iPhone's jumped 27 pt sideways
+/// before it began, an iPad Pro's was blurred out and in again, and an iPad mini's went
+/// up from the second row a second later.
+///
+/// So it starts as the bar's control, over the bar's control, and comes back to it.
+struct ReaderPill: Equatable {
+    static let controlHeight: CGFloat = 44
+
+    /// The bar's control.
+    var control: ReaderReferenceFrame
+    /// The bar's slot it will come back to. What decides it (`ReaderReferenceFit`)
+    /// cannot be measured while the bars are away.
+    var isLeading: Bool
+    var isSmall = false
+    var centre: CGPoint
+    /// As the pill was made: the window, its top inset, and the first tab's edge, which
+    /// is nil where the tabs are not at the top.
+    private let window: CGSize
+    private let topInset: CGFloat
+    private let firstTabMinX: CGFloat?
+    /// The control's width in the leading slot.
+    private let leadingWidth: CGFloat
+    private let startedLeading: Bool
+    /// From the pill's middle down to where the chapter begins.
+    private let heightOverText: CGFloat
+
+    init(control: ReaderReferenceFrame, isLeading: Bool, insets: ReaderInsets,
+         topInset: CGFloat, firstTabMinX: CGFloat?) {
+        self.control = control
+        self.isLeading = isLeading
+        self.topInset = topInset
+        self.firstTabMinX = firstTabMinX
+        window = insets.window
+        startedLeading = isLeading
+        leadingWidth = ReaderReferenceFit.leadingSlotWidth(
+            measured: control.frame.width, inLeadingSlot: isLeading
+        )
+        centre = control.centre
+        heightOverText = insets.live.top - centre.y
+    }
+
+    /// Back to the bar's control, and its size.
+    mutating func comeBack() {
+        isSmall = false
+        centre = control.centre
+    }
+
+    /// Takes the bar's control to be coming back where the pill is now.
+    mutating func stayHere() {
+        let width = leadingWidth - (isLeading ? 0 : ReaderReferenceFit.leadingSlotAllowance)
+        control.frame = CGRect(x: centre.x - width / 2, y: centre.y - Self.controlHeight / 2,
+                               width: width, height: Self.controlHeight)
+    }
+
+    /// Whether the control will be beside the tabs in a window turned or resized since.
+    /// The tab bar is centred, and no wider for it.
+    func goesLeading(in window: CGSize, cornerInsets: RectangleCornerInsets) -> Bool {
+        guard let firstTabMinX else { return false }
+        guard abs(window.width - self.window.width) >= 1 else { return startedLeading }
+        return ReaderReferenceFit.fitsLeading(
+            referenceWidth: leadingWidth,
+            firstTabMinX: firstTabMinX + (window.width - self.window.width) / 2,
+            cornerInsets: cornerInsets
+        )
+    }
+
+    func rows(isLeading: Bool) -> ReaderInsetHold.Rows {
+        guard firstTabMinX != nil else { return ReaderInsetHold.Rows() }
+        return ReaderInsetHold.Rows(
+            tabsAreOnTop: true,
+            second: isLeading ? 0 : startedLeading
+                ? ReaderReferenceFit.secondRowHeight
+                : control.frame.minY - topInset
+        )
+    }
+
+    /// Where the pill goes in such a window: over the first line, as it was.
+    func centre(in insets: ReaderInsets, top: CGFloat,
+                cornerInsets: RectangleCornerInsets) -> CGPoint {
+        let middle = (insets.live.leading + insets.window.width - insets.live.trailing) / 2
+        let leading = ReaderReferenceFit.leadingStart(cornerInsets: cornerInsets)
+            + ReaderReferenceFit.modeSwitchWidth + ReaderReferenceFit.itemSpacing + leadingWidth / 2
+        return CGPoint(x: isLeading ? leading : middle, y: top - heightOverText)
+    }
+}
+
+/// Measured while the bars show, and needed only when they go. Not observable: a
+/// change here is no reason to draw the reader again.
+@MainActor
+final class ReaderBarGeometry {
+    var insets = ReaderInsets()
+    var reference = ReaderReferenceFrame()
 }
 
 /// The Read workspace: the active pane, its chrome, the Bible/commentary
@@ -657,6 +904,19 @@ struct ReaderScreen: View {
     @State private var referenceWidth = ReaderReferenceFit.defaultLeadingWidth
     @State private var tabBarRow = TabBarRow()
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bars = ReaderBarGeometry()
+    @State private var insetHold = ReaderInsetHold()
+    @State private var blurIsHidden = false
+    /// After the blur, which UIKit takes off at once when the status bar goes
+    /// (MEASURED, iOS 27.3).
+    @State private var statusBarIsHidden = false
+    /// There from just before the bars go until they are back. The bar's own control
+    /// is invisible for as long.
+    @State private var pill: ReaderPill?
+    /// Counts the comings and goings, so that only the last one's end counts.
+    @State private var barChanges = 0
+
     /// Where ‹ reference › goes. At a regular width the tab bar floats at the
     /// TOP, in the navigation bar's centre, and pushes a `.principal` item down to
     /// a row of its own under it (MEASURED, iOS 27.2: the bar 112 pt tall). Where
@@ -672,6 +932,7 @@ struct ReaderScreen: View {
     /// portrait with the window controls still in the corner after a switch from
     /// Windowed Apps, all lost both items.
     private var referenceGoesLeading: Bool {
+        if let pill { return pill.isLeading }
         guard horizontalSizeClass == .regular,
               // The arithmetic is left to right; the app is English only.
               layoutDirection == .leftToRight,
@@ -692,7 +953,7 @@ struct ReaderScreen: View {
     /// is leaving is dropped: converted as though from the other one, it could
     /// flip the placement back.
     private func referenceWidthChanged(_ width: CGFloat, inLeadingSlot: Bool) {
-        guard inLeadingSlot == referenceGoesLeading else { return }
+        guard pill == nil, inLeadingSlot == referenceGoesLeading else { return }
         let leadingWidth = ReaderReferenceFit.leadingSlotWidth(
             measured: width,
             inLeadingSlot: inLeadingSlot
@@ -719,22 +980,32 @@ struct ReaderScreen: View {
                     ToolbarItem(placement: .topBarLeading) {
                         ReadingModePicker(reading: reading)
                     }
+                    .hidden(barsAreHidden)
 
-                    ToolbarItem(placement: referencePlacement) {
-                        ReaderReferenceControl(
-                            chrome: chrome,
-                            makeReferencePicker: {
-                                makeReferencePicker(reading: reading)
-                            },
-                            inLeadingSlot: referenceGoesLeading,
-                            widthChanged: referenceWidthChanged
-                        )
+                    // Left out in fullscreen, and not only invisible, or VoiceOver finds
+                    // its buttons. `hidden(_:)` did nothing to it at `.principal`, nor to
+                    // the ••• button below (MEASURED, iOS 27.3).
+                    if !barsAreHidden {
+                        ToolbarItem(placement: referencePlacement) {
+                            ReaderReferenceControl(
+                                chrome: chrome,
+                                makeReferencePicker: {
+                                    makeReferencePicker(reading: reading)
+                                },
+                                inLeadingSlot: referenceGoesLeading,
+                                widthChanged: referenceWidthChanged,
+                                frameChanged: referenceFrameChanged
+                            )
+                            // The pill stands in for it from before the bars go until
+                            // they are back.
+                            .opacity(pill == nil ? 1 : 0)
+                        }
+                        .visibilityPriority(.high)
+                        // The control draws its own glass pill. A leading item would also
+                        // get the bar's shared glass, a second layer under it, and be
+                        // grouped into one capsule with the switch beside it.
+                        .sharedBackgroundVisibility(.hidden)
                     }
-                    .visibilityPriority(.high)
-                    // The control draws its own glass pill. A leading item would also
-                    // get the bar's shared glass, a second layer under it, and be
-                    // grouped into one capsule with the switch beside it.
-                    .sharedBackgroundVisibility(.hidden)
 
                     // The per-module display toggles, declared ONLY when the active
                     // module has some.
@@ -746,7 +1017,7 @@ struct ReaderScreen: View {
                     // it. Not a conditional modifier on `readerPanes` either: that
                     // changes the panes' identity on every Bible/commentary switch and
                     // drops their scroll state and deferred work.
-                    if !chrome.displayToggles.isEmpty {
+                    if !chrome.displayToggles.isEmpty, !barsAreHidden {
                         ToolbarOverflowMenu {
                             Section {
                                 ForEach(chrome.displayToggles) { toggle in
@@ -766,7 +1037,19 @@ struct ReaderScreen: View {
                             }
                         }
                     }
+
+                    // With a title, which an iPhone Duo's side bar can need.
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("ReaderFullScreen",
+                               systemImage: "arrow.up.left.and.arrow.down.right",
+                               action: reading.enterFullscreen)
+                            .accessibilityIdentifier("reading.fullscreen")
+                    }
+                    .hidden(barsAreHidden)
                 }
+                // Here and not on the `TabView`, where it does nothing. The navigation
+                // bar stays: its space over the chapter is kept in any case.
+                .toolbarVisibility(barsAreHidden ? .hidden : .automatic, for: .tabBar)
                 .toolbarMinimizationBehavior(.never, for: .navigationBar)
                 // The chapter already scrolls beneath the bar. Hiding the bar's
                 // background lets iOS render these toolbar controls as native
@@ -811,9 +1094,32 @@ struct ReaderScreen: View {
         }
         // Over the stack, not in it — see `StatusBarBlur`.
         .overlay {
-            StatusBarBlur()
+            StatusBarBlur(isHidden: blurIsHidden)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+        }
+        .overlay {
+            if let pill {
+                GeometryReader { proxy in
+                    let origin = proxy.frame(in: .global).origin
+                    ReaderReferencePill(chrome: chrome, pill: pill,
+                                        exit: reading.exitFullscreen)
+                        // Out here, for the pill's own measurements to follow it.
+                        .dynamicTypeSize(pill.control.textSize)
+                        .position(x: pill.centre.x - origin.x, y: pill.centre.y - origin.y)
+                }
+                .ignoresSafeArea()
+                // On its way back the bar's own buttons are under it, and take the taps.
+                .allowsHitTesting(barsAreHidden)
+                .accessibilityHidden(!barsAreHidden)
+                // The bars go once it is drawn over the bar's control, full size.
+                .onAppear(perform: hideBars)
+            }
+        }
+        // Out here: inside the stack it did nothing on an iPhone (MEASURED, iOS 27.3).
+        .toolbarVisibility(statusBarIsHidden ? .hidden : .automatic, for: .statusBar)
+        .onChange(of: reading.isFullscreen) { _, isFullscreen in
+            if isFullscreen { enterFullscreen() } else { bringBarsBack() }
         }
         // The inputs `referenceGoesLeading` decides from, other than the control's
         // own width. The tab bar is re-read after anything that can move it: a
@@ -822,6 +1128,121 @@ struct ReaderScreen: View {
         // size change (the tab bar grows with it), and a return to the Read tab,
         // which may have missed any of those while it was away.
         .readsTabBarRow(into: $tabBarRow)
+    }
+
+    // MARK: Fullscreen
+
+    private var barsAreHidden: Bool { insetHold.phase == .hidden }
+
+    /// The pill first, over the bar's control, and the bars after it (`hideBars`): it
+    /// has to have been drawn full size to shrink from there.
+    private func enterFullscreen() {
+        guard pill == nil else { return hideBars() }
+        pill = ReaderPill(
+            control: bars.reference, isLeading: referenceGoesLeading, insets: bars.insets,
+            topInset: ReaderReferenceFit.appWindow?.safeAreaInsets.top ?? 0,
+            firstTabMinX: horizontalSizeClass == .regular ? tabBarRow.firstTabMinX : nil
+        )
+    }
+
+    /// The bar's rows as they will be back in `window`.
+    private func rows(in window: CGSize) -> ReaderInsetHold.Rows {
+        guard let pill else { return ReaderInsetHold.Rows() }
+        return pill.rows(isLeading: pill.goesLeading(
+            in: window, cornerInsets: tabBarRow.cornerInsets
+        ))
+    }
+
+    private func hideBars() {
+        guard reading.isFullscreen else { return }
+        barChanges += 1
+        let change = barChanges
+        let animation = ChapterPageTransition.animation(reduceMotion: reduceMotion)
+        withAnimation(animation) {
+            insetHold.hide(live: bars.insets.live, in: bars.insets.window,
+                           rows: rows(in: bars.insets.window))
+            pill?.isSmall = true
+        }
+        withAnimation(.smooth(duration: 0.15)) {
+            blurIsHidden = true
+        } completion: {
+            guard change == barChanges else { return }
+            withAnimation(animation) { statusBarIsHidden = true }
+        }
+    }
+
+    /// The status bar a turn ahead of the rest. Together with it, an iPhone Duo's
+    /// buttons came back in its place and slid down past the clock (MEASURED, iOS 27.3).
+    private func bringBarsBack() {
+        barChanges += 1
+        let change = barChanges
+        withAnimation(ChapterPageTransition.animation(reduceMotion: reduceMotion)) {
+            statusBarIsHidden = false
+        }
+        Task { @MainActor in
+            guard change == barChanges else { return }
+            bringTheRestBack()
+        }
+    }
+
+    private func bringTheRestBack() {
+        let change = barChanges
+        withAnimation(
+            ChapterPageTransition.animation(reduceMotion: reduceMotion),
+            // Not when it is nearly there: the bar's control takes over where it stops.
+            completionCriteria: .removed
+        ) {
+            // In a window turned since, until the bar says where its control is.
+            if !insetHold.isMeasured(in: bars.insets.window) { pill?.stayHere() }
+            insetHold.bringBack(live: bars.insets.live, in: bars.insets.window,
+                                rows: rows(in: bars.insets.window))
+            blurIsHidden = false
+            pill?.comeBack()
+        } completion: {
+            guard change == barChanges else { return }
+            barsAreBack()
+        }
+    }
+
+    private func barsAreBack() {
+        tabBarRow.firstTabMinX = ReaderReferenceFit.floatingTabBarLeadingEdge()
+        let inLeadingSlot = pill?.isLeading ?? false
+        insetHold.finish()
+        pill = nil
+        referenceWidthChanged(bars.reference.frame.width, inLeadingSlot: inLeadingSlot)
+    }
+
+    /// The bar moved its control. On the way back that is where the pill is going:
+    /// the commentary has no ••• to make room for, and the window may have turned.
+    private func referenceFrameChanged(_ reference: ReaderReferenceFrame) {
+        bars.reference = reference
+        // Only a place on the pill's own row. The bar lays its control out in a corner
+        // first, or on an iPad mini's first row, and the pill set off after it.
+        guard insetHold.phase == .returning, let pill, pill.control != reference,
+              reference.chevronInset > 0,
+              abs(reference.frame.midY - pill.centre.y) < 8 else { return }
+        withAnimation(ChapterPageTransition.animation(reduceMotion: reduceMotion)) {
+            self.pill?.control = reference
+            self.pill?.comeBack()
+        }
+    }
+
+    private func insetsChanged(_ insets: ReaderInsets) {
+        bars.insets = insets
+        guard barsAreHidden else { return }
+        insetHold.measured(live: insets.live, in: insets.window)
+        guard var moved = pill else { return }
+        let corners = tabBarRow.cornerInsets
+        moved.isLeading = moved.goesLeading(in: insets.window, cornerInsets: corners)
+        if insetHold.isMeasured(in: insets.window) {
+            moved.centre = moved.control.centre
+        } else {
+            let padding = insetHold.padding(live: insets.live, in: insets.window,
+                                            rows: rows(in: insets.window))
+            moved.centre = moved.centre(in: insets, top: insets.live.top + padding.top,
+                                        cornerInsets: corners)
+        }
+        if moved != pill { pill = moved }
     }
 
     /// The pane on screen, then the other one — see `readerPanes`.
@@ -857,7 +1278,25 @@ struct ReaderScreen: View {
     /// The safe area is owned by `ChapterTextView` (edge-to-edge scroll view with
     /// inset content). Do not add an `ignoresSafeArea` here — a second one at this
     /// level would inset nothing and reintroduce the tab-bar overlap.
+    ///
+    /// The fullscreen padding goes round both, outside the size hook, so that neither
+    /// the hook nor the chapter's margins see the bars go (`ReaderInsetHold`).
     private var readerPanes: some View {
+        GeometryReader { proxy in
+            let insets = ReaderInsets(proxy)
+            bothPanes
+                .safeAreaPadding(insetHold.padding(
+                    live: insets.live, in: insets.window, rows: rows(in: insets.window)
+                ))
+        }
+        .onGeometryChange(for: ReaderInsets.self, of: ReaderInsets.init, action: insetsChanged)
+        // VoiceOver's escape, a two-finger Z, from anywhere in the chapter. It goes up
+        // from the verse in focus and passes by an action with no container to be on.
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape, reading.exitFullscreen)
+    }
+
+    private var bothPanes: some View {
         ZStack {
             ForEach(paneOrder, id: \.self) { mode in
                 ChapterTextView(pane: mode == .bible ? reading.bible : reading.commentary)
@@ -1002,6 +1441,12 @@ private struct ReaderReferenceControl: View {
     /// the bar pads the chevrons differently in the two (`ReaderReferenceFit`).
     let inLeadingSlot: Bool
     let widthChanged: (_ width: CGFloat, _ inLeadingSlot: Bool) -> Void
+    /// Where the control is now, for the pill that stands in for it in fullscreen.
+    let frameChanged: (ReaderReferenceFrame) -> Void
+
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var chevronInset: CGFloat = 0
+    private static let space = "reading.reference"
 
     var body: some View {
         @Bindable var chrome = chrome
@@ -1015,12 +1460,19 @@ private struct ReaderReferenceControl: View {
             .disabled(!chrome.isPreviousEnabled)
             .accessibilityLabel(Text("VoiceOverPreviousChapterButton"))
             .accessibilityIdentifier("reading.previous-chapter")
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(Self.space)).midX
+            } action: {
+                chevronInset = $0
+            }
 
             Button {
                 chrome.isPresentingReferencePicker = true
             } label: {
                 Text(chrome.title)
                     .font(.headline)
+                    // As in the pill, which is not to twitch as verses go by.
+                    .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     // A floor rather than a fixed width, so a long reference and larger
@@ -1067,13 +1519,111 @@ private struct ReaderReferenceControl: View {
         // pill holds three buttons, each with its own press state, and an
         // interactive glass would answer a tap on any of them as one.
         .padding(.horizontal, 10)
-        .frame(height: 44)
+        .frame(height: ReaderPill.controlHeight)
         .glassEffect(.regular, in: .capsule)
         // Its width as laid out, the pill included: what the leading slot has to
         // find room for. The title and the text size both change it.
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
             widthChanged(width, inLeadingSlot)
         }
+        .coordinateSpace(.named(Self.space))
+        .onGeometryChange(for: ReaderReferenceFrame.self) { [chevronInset, textSize] proxy in
+            // The size is its own. An iPad's bar scales its items as they come and go,
+            // about their middle, and the frame in the window scales with them.
+            let inWindow = proxy.frame(in: .global)
+            return ReaderReferenceFrame(
+                frame: CGRect(x: inWindow.midX - proxy.size.width / 2,
+                              y: inWindow.midY - proxy.size.height / 2,
+                              width: proxy.size.width, height: proxy.size.height),
+                chevronInset: chevronInset, textSize: textSize
+            )
+        } action: { frame in
+            frameChanged(frame)
+        }
+    }
+}
+
+/// The reference in fullscreen (`ReaderPill`). Full size it is the bar's ‹ reference ›
+/// to the pixel; small it is the reference alone, and a tap on it brings the bars back.
+private struct ReaderReferencePill: View {
+    let chrome: ReaderChromeModel
+    let pill: ReaderPill
+    let exit: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Wide enough for most references, so that it seldom changes as verses go by.
+    @ScaledMetric(relativeTo: .headline) private var smallWidth: CGFloat = 100
+    @State private var titleWidth: CGFloat = 0
+
+    /// How much smaller than its own size the bar draws the reference.
+    private var barScale: CGFloat {
+        guard titleWidth > 0 else { return 1 }
+        return min(1, max(0.8, pill.control.titleWidth / titleWidth))
+    }
+
+    var body: some View {
+        Button(action: exit) {
+            ZStack {
+                if reduceMotion {
+                    // The one fades into the other, and neither changes shape.
+                    capsule(isSmall: false).opacity(pill.isSmall ? 0 : 1)
+                    capsule(isSmall: true).opacity(pill.isSmall ? 1 : 0)
+                } else {
+                    capsule(isSmall: pill.isSmall)
+                }
+            }
+            // What a finger has to hit, whatever is drawn.
+            .frame(height: ReaderPill.controlHeight)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("ReaderExitFullScreen"))
+        .accessibilityValue(Text(chrome.title))
+        .accessibilityIdentifier("reading.exit-fullscreen")
+        .accessibilityAction(.escape, exit)
+        .accessibilityActions {
+            if chrome.isPreviousEnabled {
+                Button("VoiceOverPreviousChapterButton") { chrome.onPreviousChapter?() }
+            }
+            if chrome.isNextEnabled {
+                Button("VoiceOverNextChapterButton") { chrome.onNextChapter?() }
+            }
+        }
+    }
+
+    private func capsule(isSmall: Bool) -> some View {
+        Text(chrome.title)
+            .font(.headline)
+            .monospacedDigit()
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { titleWidth = $0 }
+            // The bar shrinks a reference it has no room for, by `minimumScaleFactor`,
+            // which does not animate: the text was cut off and drawn twice.
+            .scaleEffect(isSmall ? 1 : barScale)
+            .padding(.horizontal, 12)
+            .frame(minWidth: isSmall ? smallWidth : pill.control.frame.width)
+            .frame(height: isSmall ? 30 : ReaderPill.controlHeight)
+            .glassEffect(.regular, in: .capsule)
+            // On the glass and not in it, where they would not fade.
+            .overlay {
+                chevron("chevron.backward", side: -1, isSmall: isSmall,
+                        isEnabled: chrome.isPreviousEnabled)
+                chevron("chevron.forward", side: 1, isSmall: isSmall,
+                        isEnabled: chrome.isNextEnabled)
+            }
+    }
+
+    private func chevron(_ name: String, side: CGFloat, isSmall: Bool,
+                         isEnabled: Bool) -> some View {
+        Image(systemName: name)
+            // As the bar draws its images.
+            .imageScale(.large)
+            .fontWeight(.medium)
+            .foregroundStyle(isEnabled ? .primary : .tertiary)
+            .offset(x: side * (isSmall
+                ? smallWidth / 2 - 8
+                : pill.control.frame.width / 2 - pill.control.chevronInset))
+            .opacity(isSmall ? 0 : 1)
     }
 }
 
