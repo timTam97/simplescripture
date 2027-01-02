@@ -237,7 +237,6 @@ final class PSModuleController: NSObject {
             ret = destination.ref
             UserDefaults.standard.set("1", forKey: Defaults.commentaryVersePosition)
         }
-        UserDefaults.standard.synchronize()
         return ret
     }
 
@@ -265,7 +264,6 @@ final class PSModuleController: NSObject {
                 UserDefaults.standard.set(String(format: "%ld", verse), forKey: Defaults.commentaryVersePosition)
             }
         }
-        UserDefaults.standard.synchronize()
         return ret
     }
 

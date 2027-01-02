@@ -21,6 +21,10 @@
 //  `row_count` and `raw_size` are stored per chunk and are CHECKED here rather
 //  than trusted.
 //
+//  THE QUEUE IS FOR SQLITE ONLY. A blob is read on it, and inflated and taken
+//  apart after it has been let go (`unpack`), because the main thread waits on it
+//  for every chapter and every popup while an index build or a search reads.
+//
 //  DECOMPRESSION USES zlib, NOT Compression.framework. The blobs are
 //  zlib-with-header (`78 da`, compress2 level 9), `raw_size` gives the exact
 //  output length, and the iOS SDK ships a `zlib` Clang module, so `uncompress()`
@@ -175,7 +179,10 @@ final class PSContentStore: NSObject {
         var handle: OpaquePointer?
         // SQLITE_OPEN_READONLY: the bundle is not writable anyway, and it also
         // stops SQLite trying to create a -wal/-journal sidecar next to it.
-        let rc = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
+        // `immutable`: nothing else writes it either, so SQLite need not lock the
+        // file and look for a journal at every query.
+        let rc = sqlite3_open_v2(URL(fileURLWithPath: path).absoluteString + "?immutable=1",
+                                 &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
         guard rc == SQLITE_OK, let handle = handle else {
             PSContentStore.fatal("cannot open \(path): \(rc)", report: reportFailures)
             if handle != nil { sqlite3_close(handle) }
@@ -324,37 +331,110 @@ final class PSContentStore: NSObject {
         return out
     }
 
-    /// Read one chunk and split it into rows of fields, validating the framing.
-    /// Callers must already be on `queue`.
-    private func chunkRows(table: String, module: String, chunkID: Int) -> [[String]]? {
+    // MARK: - Chunks
+
+    /// Where the pieces of `bytes` between `separator`s are, empty ones included.
+    ///
+    /// The separators are ASCII, which in UTF-8 is that character and nothing else,
+    /// so these are the pieces `components(separatedBy:)` makes, at a small part of
+    /// its cost. Held to it over every chunk of the store by
+    /// `testEveryRowOfEveryChunkIsReadAsItsSeparatorsPartIt`.
+    private static func pieces(of bytes: UnsafeRawBufferPointer, in range: Range<Int>,
+                               separatedBy separator: UInt8) -> [Range<Int>] {
+        var pieces: [Range<Int>] = []
+        var start = range.lowerBound
+        while start < range.upperBound, let base = bytes.baseAddress,
+              let hit = memchr(base + start, Int32(separator), range.upperBound - start) {
+            let end = base.distance(to: UnsafeRawPointer(hit))
+            pieces.append(start..<end)
+            start = end + 1
+        }
+        pieces.append(start..<range.upperBound)
+        return pieces
+    }
+
+    /// Nil when the bytes are not UTF-8.
+    private static func string(_ bytes: UnsafeRawBufferPointer, _ range: Range<Int>) -> String? {
+        String(validating: UnsafeRawBufferPointer(rebasing: bytes[range]), as: UTF8.self)
+    }
+
+    /// An inflated chunk: its bytes, and where each row is in them.
+    ///
+    /// A String is made of a field that is asked for and of no other. A popup wants
+    /// one entry of a chunk's 64 and a chapter some 30 verses of its 256, and making
+    /// every row's strings was nearly all that a read cost: 7.6 ms for Matthew 26's
+    /// word maps against 0.2 (MEASURED 2027-01-03, `-O`, iPhone simulator).
+    struct Chunk {
+        private let raw: Data
+        private let rows: [Range<Int>]
+
+        init(_ raw: Data) {
+            self.raw = raw
+            rows = raw.withUnsafeBytes {
+                PSContentStore.pieces(of: $0, in: 0..<$0.count, separatedBy: 0x1E)
+            }
+        }
+
+        var rowCount: Int { rows.count }
+
+        /// Field `index` of a row, or nil when the chunk has no such row, the row is
+        /// not of `count` fields, or the field is not UTF-8.
+        func field(_ index: Int, of count: Int, inRow row: Int) -> String? {
+            guard rows.indices.contains(row) else { return nil }
+            return raw.withUnsafeBytes { bytes in
+                let fields = PSContentStore.pieces(of: bytes, in: rows[row], separatedBy: 0x1F)
+                guard fields.count == count else { return nil }
+                return PSContentStore.string(bytes, fields[index])
+            }
+        }
+    }
+
+    /// A chunk as the store has it.
+    private struct PackedChunk {
+        let name: String
+        let rowCount: Int
+        let rawSize: Int
+        let blob: Data
+    }
+
+    /// Read one chunk, still packed. Callers must already be on `queue`.
+    private func packedChunk(table: String, module: String, chunkID: Int) -> PackedChunk? {
         guard let st = statement(
             "SELECT row_count, raw_size, blob FROM \(table) WHERE module=? AND chunk_id=?;") else { return nil }
         bind(st, 1, module)
         sqlite3_bind_int64(st, 2, sqlite3_int64(chunkID))
+        defer { sqlite3_reset(st) }
         guard sqlite3_step(st) == SQLITE_ROW else {
-            Self.fail("\(table): no chunk \(chunkID) for \(module)")
+            fail("\(table): no chunk \(chunkID) for \(module)")
             return nil
         }
-        let rowCount = Int(sqlite3_column_int(st, 0))
-        let rawSize = Int(sqlite3_column_int64(st, 1))
         guard let bytes = sqlite3_column_blob(st, 2) else {
-            Self.fail("\(table) chunk \(chunkID): null blob")
+            fail("\(table) chunk \(chunkID): null blob")
             return nil
         }
-        let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(st, 2)))
-        sqlite3_reset(st)
+        return PackedChunk(name: "\(table) chunk \(chunkID)",
+                           rowCount: Int(sqlite3_column_int(st, 0)),
+                           rawSize: Int(sqlite3_column_int64(st, 1)),
+                           blob: Data(bytes: bytes, count: Int(sqlite3_column_bytes(st, 2))))
+    }
 
-        guard let raw = Self.inflate(blob, expected: rawSize) else { return nil }
-        guard let joined = String(data: raw, encoding: .utf8) else {
-            Self.fail("\(table) chunk \(chunkID): not UTF-8")
+    /// Inflate a chunk and find its rows, validating the framing. Never on `queue`:
+    /// see this file's header.
+    private func unpack(_ packed: PackedChunk) -> Chunk? {
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        guard let raw = Self.inflate(packed.blob, expected: packed.rawSize,
+                                     report: reportFailures) else { return nil }
+        let chunk = Chunk(raw)
+        guard chunk.rowCount == packed.rowCount else {
+            fail("\(packed.name): row_count \(packed.rowCount) but blob holds \(chunk.rowCount)")
             return nil
         }
-        let rows = joined.components(separatedBy: "\u{001E}")
-        guard rows.count == rowCount else {
-            Self.fail("\(table) chunk \(chunkID): row_count \(rowCount) but blob holds \(rows.count)")
-            return nil
-        }
-        return rows.map { $0.components(separatedBy: "\u{001F}") }
+        return chunk
+    }
+
+    /// `fail` for this store, which a negative test can have opened quietly.
+    private func fail(_ message: String) {
+        Self.fail(message, report: reportFailures)
     }
 
     // MARK: - Chapters
@@ -363,103 +443,98 @@ final class PSContentStore: NSObject {
     /// chapter (wholly-empty chapters are omitted; the caller renders the "empty
     /// chapter" message).
     func chapterRecords(module: String, bookOsis: String, chapter: Int) -> PSChapterRecords? {
-        queue.sync {
+        let name = "chapters \(module) \(bookOsis) \(chapter)"
+        let packed = queue.sync { () -> (entryCount: Int, rawSize: Int, kind: String, blob: Data)? in
             guard let st = statement(
                 "SELECT entry_count, raw_size, blob_kind, blob FROM chapters"
                 + " WHERE module=? AND book_osis=? AND chapter=?;") else { return nil }
             bind(st, 1, module)
             bind(st, 2, bookOsis)
             sqlite3_bind_int(st, 3, Int32(chapter))
+            defer { sqlite3_reset(st) }
             guard sqlite3_step(st) == SQLITE_ROW else { return nil }
-
-            let entryCount = Int(sqlite3_column_int(st, 0))
-            let rawSize = Int(sqlite3_column_int64(st, 1))
-            let kind = Self.text(st, 2)
             guard let bytes = sqlite3_column_blob(st, 3) else {
-                Self.fail("chapters \(module) \(bookOsis) \(chapter): null blob")
+                fail("\(name): null blob")
                 return nil
             }
-            let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(st, 3)))
-            sqlite3_reset(st)
-
-            guard let raw = Self.inflate(blob, expected: rawSize) else { return nil }
-            guard let joined = String(data: raw, encoding: .utf8) else {
-                Self.fail("chapters \(module) \(bookOsis) \(chapter): not UTF-8")
-                return nil
-            }
-            // Split at the zero byte, which in UTF-8 is U+0000 and nothing else,
-            // so these are the records `components(separatedBy: "\u{0000}")`
-            // makes — the same bytes for all 2,378 chapter blobs of both
-            // modules — at a ninth of the cost. MEASURED 2026-11-21 (`-O`,
-            // iPhone 18 Pro simulator): 6.3 ms against 54.7 for the 445
-            // chapters a Strong's search for H1696 lists, which marks its rows
-            // through them (`PSSearchEngine.markStrongsWords`); about 120 µs
-            // off every chapter the reader draws.
-            var records = joined.utf8.split(separator: 0, omittingEmptySubsequences: false)
-                .map { String(Substring($0)) }
-
-            if kind == "bodyref" {
-                // MHCC: each non-empty record is a decimal body id, and 28,970
-                // verse slots dedup to 4,435 bodies. An off-by-one here yields
-                // plausible-but-wrong commentary text rather than a crash, so an
-                // unresolvable id is a hard failure, not a blank slot.
-                guard let bodies = self.bodiesLocked(module: module) else { return nil }
-                var resolved: [String] = []
-                resolved.reserveCapacity(records.count)
-                for record in records {
-                    if record.isEmpty {
-                        resolved.append("")
-                        continue
-                    }
-                    guard let id = Int(record), let body = bodies[id] else {
-                        Self.fail("chapters \(module) \(bookOsis) \(chapter): unresolvable body id '\(record)'")
-                        return nil
-                    }
-                    resolved.append(body)
-                }
-                records = resolved
-            }
-
-            guard records.count == entryCount else {
-                Self.fail("chapters \(module) \(bookOsis) \(chapter): entry_count \(entryCount) but \(records.count) records")
-                return nil
-            }
-            return PSChapterRecords(entryCount: entryCount, records: records)
+            return (entryCount: Int(sqlite3_column_int(st, 0)),
+                    rawSize: Int(sqlite3_column_int64(st, 1)),
+                    kind: Self.text(st, 2),
+                    blob: Data(bytes: bytes, count: Int(sqlite3_column_bytes(st, 3))))
         }
+        guard let packed,
+              let raw = Self.inflate(packed.blob, expected: packed.rawSize,
+                                     report: reportFailures) else { return nil }
+        let texts = raw.withUnsafeBytes { bytes in
+            Self.pieces(of: bytes, in: 0..<bytes.count, separatedBy: 0).map { Self.string(bytes, $0) }
+        }
+        var records = texts.compactMap { $0 }
+        guard records.count == texts.count else {
+            fail("\(name): not UTF-8")
+            return nil
+        }
+
+        if packed.kind == "bodyref" {
+            // MHCC: each non-empty record is a decimal body id, and 28,970
+            // verse slots dedup to 4,435 bodies. An off-by-one here yields
+            // plausible-but-wrong commentary text rather than a crash, so an
+            // unresolvable id is a hard failure, not a blank slot.
+            guard let bodies = bodies(Set(records.compactMap { Int($0) }), module: module) else {
+                return nil
+            }
+            for index in records.indices where !records[index].isEmpty {
+                guard let id = Int(records[index]), let body = bodies[id] else {
+                    fail("\(name): unresolvable body id '\(records[index])'")
+                    return nil
+                }
+                records[index] = body
+            }
+        }
+
+        guard records.count == packed.entryCount else {
+            fail("\(name): entry_count \(packed.entryCount) but \(records.count) records")
+            return nil
+        }
+        return PSChapterRecords(entryCount: packed.entryCount, records: records)
     }
 
-    /// `bodies` for one module, inflated once and kept. MHCC's whole body table is
-    /// 4,435 rows / ~2 MB compressed; re-reading it per chapter turn would make
-    /// every commentary page-turn a full table scan. Callers must be on `queue`.
-    private var bodyCache: [String: [Int: String]] = [:]
-
-    private func bodiesLocked(module: String) -> [Int: String]? {
-        if let cached = bodyCache[module] { return cached }
-        guard let st = statement("SELECT id, blob FROM bodies WHERE module=?;") else { return nil }
-        bind(st, 1, module)
-        var out: [Int: String] = [:]
-        while sqlite3_step(st) == SQLITE_ROW {
-            let id = Int(sqlite3_column_int64(st, 0))
-            guard let bytes = sqlite3_column_blob(st, 1) else { continue }
-            let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(st, 1)))
+    /// The bodies of `ids` in one module. An id the table does not have is absent,
+    /// for the caller to report; nil when one will not inflate.
+    ///
+    /// Each by its primary key, and nothing is kept. A chapter names 13 bodies at
+    /// most of MHCC's 4,435: read whole, the table cost the first commentary chapter
+    /// of a launch 15 ms and stayed in memory.
+    private func bodies(_ ids: Set<Int>, module: String) -> [Int: String]? {
+        let blobs = queue.sync {
+            var blobs: [Int: Data] = [:]
+            for id in ids {
+                guard let st = statement("SELECT blob FROM bodies WHERE module=? AND id=?;") else { break }
+                bind(st, 1, module)
+                sqlite3_bind_int64(st, 2, sqlite3_int64(id))
+                if sqlite3_step(st) == SQLITE_ROW, let bytes = sqlite3_column_blob(st, 0) {
+                    blobs[id] = Data(bytes: bytes, count: Int(sqlite3_column_bytes(st, 0)))
+                }
+                sqlite3_reset(st)
+            }
+            return blobs
+        }
+        var bodies: [Int: String] = [:]
+        for (id, blob) in blobs {
             // bodies rows carry no raw_size of their own, so this is the one
             // inflate that has to discover its output length. Grow until it fits
             // rather than guessing once.
-            guard let body = Self.inflateUnknownLength(blob) else {
-                sqlite3_reset(st)
-                Self.fail("bodies \(module) id \(id): inflate failed")
+            guard let body = Self.inflateUnknownLength(blob, report: reportFailures) else {
+                fail("bodies \(module) id \(id): inflate failed")
                 return nil
             }
-            out[id] = body
+            bodies[id] = body
         }
-        sqlite3_reset(st)
-        bodyCache[module] = out
-        return out
+        return bodies
     }
 
     /// Inflate without a stored length. Only `bodies` needs this; every chunk
     /// carries `raw_size`.
-    private static func inflateUnknownLength(_ data: Data) -> String? {
+    private static func inflateUnknownLength(_ data: Data, report: Bool) -> String? {
         if data.isEmpty { return "" }
         var capacity = max(1024, data.count * 6)
         for _ in 0..<8 {
@@ -477,12 +552,12 @@ final class PSContentStore: NSObject {
                 return String(data: out.prefix(Int(outLen)), encoding: .utf8)
             }
             guard rc == Z_BUF_ERROR else {
-                fail("zlib uncompress failed: \(rc)")
+                fail("zlib uncompress failed: \(rc)", report: report)
                 return nil
             }
             capacity *= 4
         }
-        fail("zlib uncompress did not fit after 8 doublings")
+        fail("zlib uncompress did not fit after 8 doublings", report: report)
         return nil
     }
 
@@ -491,13 +566,18 @@ final class PSContentStore: NSObject {
     /// The store keys them by the module's own key text ("Psalms 3:1"), which is
     /// the *localised* long name, not the OSIS abbreviation — hence `bookName`
     /// rather than `bookOsis`.
+    ///
+    /// The chapter's keys are a range of `idx_headings`: everything from `Psalms 3:`
+    /// up to `Psalms 3;`, the semicolon being the character after the colon. A `LIKE`
+    /// can use no index, and read every heading of the module.
     func headings(module: String, bookName: String, chapter: Int) -> [Int: [PSHeading]] {
         queue.sync {
             guard let st = statement(
                 "SELECT osis_ref, bucket, seq, canonical, html FROM headings"
-                + " WHERE module=? AND osis_ref LIKE ? ORDER BY seq;") else { return [:] }
+                + " WHERE module=? AND osis_ref>=? AND osis_ref<? ORDER BY seq;") else { return [:] }
             bind(st, 1, module)
-            bind(st, 2, "\(bookName) \(chapter):%")
+            bind(st, 2, "\(bookName) \(chapter):")
+            bind(st, 3, "\(bookName) \(chapter);")
             var out: [Int: [PSHeading]] = [:]
             while sqlite3_step(st) == SQLITE_ROW {
                 let ref = Self.text(st, 0)
@@ -523,25 +603,27 @@ final class PSContentStore: NSObject {
     /// the module's key text ("Psalms 23:2") and `marker` the 1-based note number
     /// the anchor embedded.
     func note(module: String, osisRef: String, marker: String) -> PSNote? {
-        queue.sync {
+        let found = queue.sync { () -> (chunk: PackedChunk, slot: Int)? in
             guard let st = statement(
                 "SELECT chunk_id, slot FROM notes_index WHERE module=? AND osis_ref=? AND marker=?;")
             else { return nil }
             bind(st, 1, module)
             bind(st, 2, osisRef)
             bind(st, 3, marker)
-            guard sqlite3_step(st) == SQLITE_ROW else { return nil }
-            let chunkID = Int(sqlite3_column_int64(st, 0))
-            let slot = Int(sqlite3_column_int(st, 1))
-            sqlite3_reset(st)
-
-            guard let rows = chunkRows(table: "notes_chunks", module: module, chunkID: chunkID) else { return nil }
-            guard slot < rows.count, rows[slot].count == 3 else {
-                Self.fail("notes \(module) \(osisRef) #\(marker): slot \(slot) is not a 3-field row")
-                return nil
-            }
-            return PSNote(type: rows[slot][0], body: rows[slot][1], refList: rows[slot][2])
+            defer { sqlite3_reset(st) }
+            guard sqlite3_step(st) == SQLITE_ROW,
+                  let chunk = packedChunk(table: "notes_chunks", module: module,
+                                          chunkID: Int(sqlite3_column_int64(st, 0))) else { return nil }
+            return (chunk, Int(sqlite3_column_int(st, 1)))
         }
+        guard let found, let chunk = unpack(found.chunk) else { return nil }
+        guard let type = chunk.field(0, of: 3, inRow: found.slot),
+              let body = chunk.field(1, of: 3, inRow: found.slot),
+              let refList = chunk.field(2, of: 3, inRow: found.slot) else {
+            fail("notes \(module) \(osisRef) #\(marker): slot \(found.slot) is not a 3-field row")
+            return nil
+        }
+        return PSNote(type: type, body: body, refList: refList)
     }
 
     /// Every (osisRef, marker) pair a module has a note for, in stored order —
@@ -577,37 +659,36 @@ final class PSContentStore: NSObject {
     /// definition. `Tests/Fixtures/strongsPad-prefixed-key-bug.txt` records that
     /// behaviour so returning nil is not later mistaken for a regression.
     func dictEntry(module: String, key: String) -> String? {
-        queue.sync {
-            if let html = dictEntryLocked(module: module, key: key) { return html }
+        let found = queue.sync { () -> (chunk: PackedChunk, slot: Int)? in
+            if let found = packedEntry(module: module, key: key) { return found }
             // strongsPad's zero-fill, for the bare-number path the app uses.
             if !key.isEmpty, key.allSatisfy({ $0.isASCII && $0.isNumber }), key.count < 5 {
                 let padded = String(repeating: "0", count: 5 - key.count) + key
-                return dictEntryLocked(module: module, key: padded)
+                return packedEntry(module: module, key: padded)
             }
             return nil
         }
+        guard let found, let chunk = unpack(found.chunk) else { return nil }
+        guard let html = chunk.field(0, of: 1, inRow: found.slot) else {
+            // Not a miss — the index pointed somewhere that does not exist.
+            fail("dict \(module) key '\(key)': index points at slot \(found.slot)"
+                 + " of a \(chunk.rowCount)-row chunk")
+            return nil
+        }
+        return html
     }
 
-    private func dictEntryLocked(module: String, key: String) -> String? {
+    /// The chunk an entry is in, still packed, and its place there. On `queue`.
+    private func packedEntry(module: String, key: String) -> (chunk: PackedChunk, slot: Int)? {
         guard let st = statement(
             "SELECT chunk_id, slot FROM dict_keys WHERE module=? AND key=?;") else { return nil }
         bind(st, 1, module)
         bind(st, 2, key)
-        guard sqlite3_step(st) == SQLITE_ROW else {
-            sqlite3_reset(st)
-            return nil
-        }
-        let chunkID = Int(sqlite3_column_int64(st, 0))
-        let slot = Int(sqlite3_column_int(st, 1))
-        sqlite3_reset(st)
-
-        guard let rows = chunkRows(table: "dict_chunks", module: module, chunkID: chunkID) else { return nil }
-        guard slot < rows.count, let html = rows[slot].first else {
-            // Not a miss — the index pointed somewhere that does not exist.
-            Self.fail("dict \(module) key '\(key)': index points at slot \(slot) of a \(rows.count)-row chunk")
-            return nil
-        }
-        return html
+        defer { sqlite3_reset(st) }
+        guard sqlite3_step(st) == SQLITE_ROW,
+              let chunk = packedChunk(table: "dict_chunks", module: module,
+                                      chunkID: Int(sqlite3_column_int64(st, 0))) else { return nil }
+        return (chunk, Int(sqlite3_column_int(st, 1)))
     }
 
     /// Every key of a lexicon, in stored order (the module's own `.idx` order), in
@@ -647,11 +728,8 @@ final class PSContentStore: NSObject {
     final class Cursor: NSObject {
         private let store: PSContentStore
         private let module: String
-        private var rows: [PSContentVerseRow] = []
-        private var index = 0
         /// Chunk currently inflated, so a sequential walk inflates each chunk once.
-        private var loadedChunk: Int = -1
-        private var chunkFields: [[String]] = []
+        private var loadedChunk: (id: Int, chunk: Chunk)?
         private var pending: [(ordinal: Int, osisRef: String, bookOsis: String, testament: Int, textID: Int)] = []
         private var pendingIndex = 0
         @objc private(set) var failed = false
@@ -677,25 +755,28 @@ final class PSContentStore: NSObject {
             let perChunk = store.chunkRowsPlain
             let chunk = row.textID / perChunk
             let slot = row.textID % perChunk
-            if chunk != loadedChunk {
-                guard let fields = store.queue.sync(execute: {
-                    store.chunkRows(table: "plain_texts_chunks", module: module, chunkID: chunk)
-                }) else {
+            if chunk != loadedChunk?.id {
+                // The queue is held while the chunk is read and not while it is
+                // unpacked: the reader waits on it on the main thread.
+                guard let packed = store.queue.sync(execute: {
+                    store.packedChunk(table: "plain_texts_chunks", module: module, chunkID: chunk)
+                }), let unpacked = store.unpack(packed) else {
                     failed = true
                     return nil
                 }
-                chunkFields = fields
-                loadedChunk = chunk
+                loadedChunk = (chunk, unpacked)
             }
-            guard slot < chunkFields.count, chunkFields[slot].count == 3 else {
-                PSContentStore.fail("plain_texts \(module): text_id \(row.textID) is not a 3-field row")
+            guard let fields = loadedChunk?.chunk,
+                  let textPlain = fields.field(0, of: 3, inRow: slot),
+                  let lemmas = fields.field(1, of: 3, inRow: slot),
+                  let wordMap = fields.field(2, of: 3, inRow: slot) else {
+                store.fail("plain_texts \(module): text_id \(row.textID) is not a 3-field row")
                 failed = true
                 return nil
             }
-            let f = chunkFields[slot]
             return PSContentVerseRow(ordinal: row.ordinal, osisRef: row.osisRef,
                                      bookOsis: row.bookOsis, testament: row.testament,
-                                     textPlain: f[0], lemmas: f[1], wordMap: f[2])
+                                     textPlain: textPlain, lemmas: lemmas, wordMap: wordMap)
         }
     }
 
@@ -704,23 +785,36 @@ final class PSContentStore: NSObject {
         Cursor(store: self, module: module)
     }
 
+    /// Every row of `verses_plain` for one module, in order.
+    ///
+    /// A page at a time, so that the queue is never held for all 31,102 of them.
     fileprivate func versesPlainSkeleton(module: String) -> [(ordinal: Int, osisRef: String, bookOsis: String, testament: Int, textID: Int)] {
-        queue.sync {
-            guard let st = statement(
-                "SELECT ordinal, osis_ref, book_osis, testament, text_id FROM verses_plain"
-                + " WHERE module=? ORDER BY ordinal;") else { return [] }
-            bind(st, 1, module)
-            var out: [(ordinal: Int, osisRef: String, bookOsis: String, testament: Int, textID: Int)] = []
-            while sqlite3_step(st) == SQLITE_ROW {
-                out.append((ordinal: Int(sqlite3_column_int64(st, 0)),
-                            osisRef: Self.text(st, 1),
-                            bookOsis: Self.text(st, 2),
-                            testament: Int(sqlite3_column_int(st, 3)),
-                            textID: Int(sqlite3_column_int64(st, 4))))
+        var out: [(ordinal: Int, osisRef: String, bookOsis: String, testament: Int, textID: Int)] = []
+        let page = 512
+        var read = page
+        while read == page {
+            let after = out.last?.ordinal ?? -1
+            read = queue.sync {
+                guard let st = statement(
+                    "SELECT ordinal, osis_ref, book_osis, testament, text_id FROM verses_plain"
+                    + " WHERE module=? AND ordinal>? ORDER BY ordinal LIMIT ?;") else { return 0 }
+                bind(st, 1, module)
+                sqlite3_bind_int64(st, 2, sqlite3_int64(after))
+                sqlite3_bind_int(st, 3, Int32(page))
+                defer { sqlite3_reset(st) }
+                var count = 0
+                while sqlite3_step(st) == SQLITE_ROW {
+                    out.append((ordinal: Int(sqlite3_column_int64(st, 0)),
+                                osisRef: Self.text(st, 1),
+                                bookOsis: Self.text(st, 2),
+                                testament: Int(sqlite3_column_int(st, 3)),
+                                textID: Int(sqlite3_column_int64(st, 4))))
+                    count += 1
+                }
+                return count
             }
-            sqlite3_reset(st)
-            return out
         }
+        return out
     }
 
     // MARK: - Verse text by reference
@@ -731,33 +825,32 @@ final class PSContentStore: NSObject {
     /// Returns nil for a ref the module does not have, which is a legitimate miss
     /// (the caller shows the reference with no preview).
     func plainText(module: String, osisRef: String) -> String? {
-        queue.sync {
+        let found = queue.sync { () -> (chunk: PackedChunk, textID: Int)? in
             guard let st = statement(
                 "SELECT text_id FROM verses_plain WHERE module=? AND osis_ref=? LIMIT 1;") else {
                 return nil
             }
             bind(st, 1, module)
             bind(st, 2, osisRef)
+            defer { sqlite3_reset(st) }
             guard sqlite3_step(st) == SQLITE_ROW else {
-                sqlite3_reset(st)
                 return nil   // not a failure: the module simply has no such verse
             }
             let textID = Int(sqlite3_column_int64(st, 0))
-            sqlite3_reset(st)
-
             // Same chunk arithmetic as the Cursor, with the chunk size from
             // content_meta.
-            let chunk = textID / chunkRowsPlain
-            let slot = textID % chunkRowsPlain
-            guard let fields = chunkRows(table: "plain_texts_chunks", module: module, chunkID: chunk) else {
-                return nil   // chunkRows has already reported the specific failure
-            }
-            guard slot < fields.count, fields[slot].count == 3 else {
-                Self.fail("plain_texts \(module): text_id \(textID) is not a 3-field row")
-                return nil
-            }
-            return fields[slot][0]
+            guard let chunk = packedChunk(table: "plain_texts_chunks", module: module,
+                                          chunkID: textID / chunkRowsPlain) else { return nil }
+            return (chunk, textID)
         }
+        guard let found, let chunk = unpack(found.chunk) else {
+            return nil   // packedChunk or unpack has already reported the specific failure
+        }
+        guard let text = chunk.field(0, of: 3, inRow: found.textID % chunkRowsPlain) else {
+            fail("plain_texts \(module): text_id \(found.textID) is not a 3-field row")
+            return nil
+        }
+        return text
     }
 
     /// Every verse's `word_map` in one chapter, keyed by verse: one line per
@@ -768,7 +861,7 @@ final class PSContentStore: NSObject {
     /// Keyed like `headings`, by the module's own key text ("Psalms 3:1"), so it
     /// takes the LONG book name. A verse with no row, or with no word map (every
     /// verse of a module without Strong's), is absent. A chunk that fails to
-    /// inflate has already been reported by `chunkRows`; its verses are absent.
+    /// inflate has already been reported by `unpack`; its verses are absent.
     ///
     /// **The rows are found by ordinal, through `idx_vp`**, then held to the
     /// key text's prefix. A chapter's verses sit in its slots: verse `v` is at
@@ -780,29 +873,35 @@ final class PSContentStore: NSObject {
     /// holds the result to every verse of every chapter.
     func wordMaps(module: String, bookOsis: String, bookName: String,
                   chapter: Int) -> [Int: String] {
-        queue.sync {
+        // The reader asks for the commentary's at every render of it, and its chunks
+        // are 250 KB, with no word map in any.
+        guard moduleHasFeature(module, "Strongs") else { return [:] }
+        // A chapter is in one chunk or two.
+        var chunks: [Int: Chunk] = [:]
+        var packed: [Int: PackedChunk] = [:]
+        let textIDs = queue.sync { () -> [(verse: Int, textID: Int)] in
             guard let slots = statement(
                 "SELECT ordinal, entry_count FROM chapters"
-                + " WHERE module=? AND book_osis=? AND chapter=?;") else { return [:] }
+                + " WHERE module=? AND book_osis=? AND chapter=?;") else { return [] }
             bind(slots, 1, module)
             bind(slots, 2, bookOsis)
             sqlite3_bind_int(slots, 3, Int32(chapter))
+            defer { sqlite3_reset(slots) }
             guard sqlite3_step(slots) == SQLITE_ROW else {
-                sqlite3_reset(slots)
-                return [:]   // not a failure: wholly-empty chapters are omitted
+                return []   // not a failure: wholly-empty chapters are omitted
             }
             let first = sqlite3_column_int64(slots, 0)
             let count = sqlite3_column_int64(slots, 1)
-            sqlite3_reset(slots)
 
             guard let st = statement(
                 "SELECT osis_ref, text_id FROM verses_plain"
                 + " WHERE module=? AND ordinal>? AND ordinal<?"
-                + " AND osis_ref LIKE ?;") else { return [:] }
+                + " AND osis_ref LIKE ?;") else { return [] }
             bind(st, 1, module)
             sqlite3_bind_int64(st, 2, first)
             sqlite3_bind_int64(st, 3, first + count)
             bind(st, 4, "\(bookName) \(chapter):%")
+            defer { sqlite3_reset(st) }
             var textIDs: [(verse: Int, textID: Int)] = []
             while sqlite3_step(st) == SQLITE_ROW {
                 let ref = Self.text(st, 0)
@@ -812,59 +911,63 @@ final class PSContentStore: NSObject {
                       let verse = Int(ref[ref.index(after: colon)...]) else { continue }
                 textIDs.append((verse, Int(sqlite3_column_int64(st, 1))))
             }
-            sqlite3_reset(st)
 
-            // A chapter is one or two chunks: each is inflated once. One that
-            // will not is cached as nil, so it is not retried for every verse.
-            var chunks: [Int: [[String]]?] = [:]
-            var out: [Int: String] = [:]
-            for (verse, textID) in textIDs {
-                let chunk = textID / chunkRowsPlain
-                let slot = textID % chunkRowsPlain
-                if chunks[chunk] == nil {
-                    chunks[chunk] = .some(wordMapChunk(module: module, chunkID: chunk))
+            for id in Set(textIDs.map { $0.textID / chunkRowsPlain }) {
+                if let held = heldWordMapChunk(module: module, chunkID: id) {
+                    chunks[id] = held
+                } else {
+                    packed[id] = packedChunk(table: "plain_texts_chunks", module: module, chunkID: id)
                 }
-                // `chunkRows` has already reported a chunk that failed.
-                guard let fields = chunks[chunk] ?? nil else { continue }
-                guard slot < fields.count, fields[slot].count == 3 else {
-                    Self.fail("plain_texts \(module): text_id \(textID) is not a 3-field row")
-                    continue
-                }
-                let map = fields[slot][2]
-                if !map.isEmpty { out[verse] = map }
             }
-            return out
+            return textIDs
         }
+        let unpacked = packed.compactMapValues { unpack($0) }
+        if !unpacked.isEmpty {
+            chunks.merge(unpacked) { _, new in new }
+            queue.sync {
+                for (id, chunk) in unpacked { holdWordMapChunk(chunk, module: module, chunkID: id) }
+            }
+        }
+
+        var out: [Int: String] = [:]
+        for (verse, textID) in textIDs {
+            // One that failed has been reported.
+            guard let chunk = chunks[textID / chunkRowsPlain] else { continue }
+            guard let map = chunk.field(2, of: 3, inRow: textID % chunkRowsPlain) else {
+                fail("plain_texts \(module): text_id \(textID) is not a 3-field row")
+                continue
+            }
+            if !map.isEmpty { out[verse] = map }
+        }
+        return out
     }
 
     /// The last few `plain_texts_chunks` `wordMaps` inflated, newest last.
     ///
     /// An Underlined Words render reads its chapter's word maps every time
-    /// (`ReaderPaneModel.annotatingStrongs`), and inflating and splitting a
-    /// chunk was most of what that read cost. A chunk is 256 verses, about
+    /// (`ReaderPaneModel.annotatingStrongs`). A chunk is 256 verses, about
     /// eight chapters, so the same chapter drawn again (a toggle, the font, a
     /// bookmark) and a page turn to the next one mostly find theirs here. Not
     /// used by the search index build, which reads every chunk once. Only on
     /// `queue`.
-    private var wordMapChunks: [(key: String, rows: [[String]])] = []
+    private var wordMapChunks: [(key: String, chunk: Chunk)] = []
     private static let wordMapChunkLimit = 4
 
-    /// `chunkRows` of a `plain_texts_chunks` chunk, through `wordMapChunks`.
-    /// A chunk that fails is not kept, and `chunkRows` has reported it.
-    private func wordMapChunk(module: String, chunkID: Int) -> [[String]]? {
-        let key = "\(module)#\(chunkID)"
-        if let index = wordMapChunks.firstIndex(where: { $0.key == key }) {
-            let hit = wordMapChunks.remove(at: index)
-            wordMapChunks.append(hit)
-            return hit.rows
-        }
-        guard let rows = chunkRows(table: "plain_texts_chunks",
-                                   module: module, chunkID: chunkID) else { return nil }
-        wordMapChunks.append((key, rows))
+    private func heldWordMapChunk(module: String, chunkID: Int) -> Chunk? {
+        guard let index = wordMapChunks.firstIndex(where: { $0.key == "\(module)#\(chunkID)" })
+        else { return nil }
+        let hit = wordMapChunks.remove(at: index)
+        wordMapChunks.append(hit)
+        return hit.chunk
+    }
+
+    private func holdWordMapChunk(_ chunk: Chunk, module: String, chunkID: Int) {
+        // Two threads can have unpacked the same one.
+        guard heldWordMapChunk(module: module, chunkID: chunkID) == nil else { return }
+        wordMapChunks.append(("\(module)#\(chunkID)", chunk))
         if wordMapChunks.count > Self.wordMapChunkLimit {
             wordMapChunks.removeFirst()
         }
-        return rows
     }
 
     // MARK: - Module metadata

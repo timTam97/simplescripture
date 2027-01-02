@@ -413,6 +413,40 @@ final class PSSearchIndexParityTests: XCTestCase {
         XCTAssertFalse(PSSearchQuery.foldForIndex("😀 emoji").isEmpty)
     }
 
+    // MARK: - Word maps
+
+    /// A word map is read by its separators' bytes. Every line of the KJV's is what
+    /// Foundation's string functions, which read it before, make of it.
+    func testEveryWordMapLineIsReadAsItsSeparatorsPartIt() throws {
+        func split(_ map: String) -> [PSWordMapLine] {
+            map.components(separatedBy: "\n").compactMap { line in
+                guard let tab = line.range(of: "\t") else { return nil }
+                let surface = line[..<tab.lowerBound]
+                    .replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+                let lemmas = line[tab.upperBound...].components(separatedBy: " ").filter { !$0.isEmpty }
+                return surface.isEmpty || lemmas.isEmpty
+                    ? nil : PSWordMapLine(surface: surface, lemmas: lemmas)
+            }
+        }
+        let cursor = try XCTUnwrap(PSContentStore.shared).verseCursor(module: "KJV")
+        var lines = 0
+        while let row = cursor.next() {
+            let read = PSWordMapLine.lines(in: row.wordMap)
+            lines += read.count
+            guard read == split(row.wordMap) else {
+                return XCTFail("\(row.osisRef): \(read)")
+            }
+        }
+        XCTAssertFalse(cursor.failed)
+        XCTAssertEqual(lines, 349_514)
+
+        // Lines the column does not have.
+        for map in ["", "\n", "God", "God\t", "\tH0430", "a\tH1\n\nb\t H2  H3 \n", "a<b\tH1",
+                    "a>b<c>d<e\tH1", "<x>\tH1", "Cæsar’s\tG2541 Καῖσαρ", "a\tH1\tH2"] {
+            XCTAssertEqual(PSWordMapLine.lines(in: map), split(map), map.debugDescription)
+        }
+    }
+
     // MARK: - Query building
     //
     // Plain tests of `PSSearchQuery`. Nothing from here down builds or opens the

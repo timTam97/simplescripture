@@ -4771,6 +4771,32 @@ final class AppStateStoresTests: XCTestCase {
         )
     }
 
+    /// A page turn records the chapter it goes to before the new page is drawn, and
+    /// does not wait there for the defaults to be written out. They are written as the
+    /// app is left.
+    @MainActor
+    func testRecordingAChapterDoesNotWaitForTheDefaultsToBeWritten() throws {
+        final class WaitedDefaults: UserDefaults {
+            var waits = 0
+            override func synchronize() -> Bool {
+                waits += 1
+                return super.synchronize()
+            }
+        }
+        let name = "WaitedDefaults"
+        let waited = try XCTUnwrap(WaitedDefaults(suiteName: name))
+        defer { waited.removePersistentDomain(forName: name) }
+        waited.set("Genesis 5", forKey: Defaults.lastRef)
+        HistoryStore(
+            defaults: waited,
+            cloudStore: HistoryCloudStoreStub(),
+            notificationCenter: NotificationCenter(),
+            moduleNameProvider: { _ in BundledModules.bible }
+        ).addEntry(mode: .bible)
+        XCTAssertEqual(waited.array(forKey: AppConstants.historyName)?.count, 1)
+        XCTAssertEqual(waited.waits, 0)
+    }
+
     func testVerseLayoutStoreTracksTheInlineVerseAtTheViewportTop() {
         let store = VerseLayoutStore()
         store.replace(

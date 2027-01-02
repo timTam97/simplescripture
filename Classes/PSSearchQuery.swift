@@ -568,6 +568,8 @@ final class PSSearchQuery: NSObject {
     fileprivate struct HighlightToken {
         let range: Range<String.Index>
         let folded: String
+        /// Where `range` ends, in unicode scalars from the start of the text.
+        let end: Int
     }
 
     /// A letter or a digit: what `unicode61` makes tokens of (general
@@ -621,9 +623,12 @@ final class PSSearchQuery: NSObject {
     ///    word to the index and two here, where the text is read as displayed.
     fileprivate static func highlightTokens(in text: String) -> [HighlightToken] {
         var tokens: [HighlightToken] = []
+        tokens.reserveCapacity(text.utf8.count / 5)
         let scalars = text.unicodeScalars
         var start: String.Index?
         var end = scalars.startIndex
+        var endOffset = 0
+        var offset = 0
         // The token so far, lowercased, for as long as it is ASCII: the fold
         // of an ASCII word is its lowercase, and nearly every word is one (all
         // but 96 of the KJV's, every one of MHCC's). `foldForIndex` normalizes
@@ -637,13 +642,14 @@ final class PSSearchQuery: NSObject {
             let folded = isASCII
                 ? String(decoding: ascii, as: UTF8.self)
                 : foldForIndex(String(text[range]))
-            tokens.append(HighlightToken(range: range, folded: folded))
+            tokens.append(HighlightToken(range: range, folded: folded, end: endOffset))
         }
 
         var index = scalars.startIndex
         while index != scalars.endIndex {
             let scalar = scalars[index]
             let next = scalars.index(after: index)
+            offset += 1
             if isTokenScalar(scalar) {
                 if start == nil {
                     start = index
@@ -657,10 +663,12 @@ final class PSSearchQuery: NSObject {
                     isASCII = false
                 }
                 end = next
+                endOffset = offset
             } else if foldDrops(scalar.value) {
                 if start != nil {
                     isASCII = false
                     end = next
+                    endOffset = offset
                 }
             } else if let from = start {
                 close(from: from)
@@ -890,18 +898,13 @@ final class PSSearchQuery: NSObject {
         }
         var words: [Word] = []
         for (index, text) in tagged.enumerated() {
-            let scalars = text.words.unicodeScalars
-            var counted = scalars.startIndex
-            var offset = 0
             for (place, token) in tokens[index].enumerated() {
-                offset += scalars.distance(from: counted, to: token.range.upperBound)
-                counted = token.range.upperBound
                 words.append(Word(
                     text: index,
                     place: place,
                     folded: token.folded,
                     numbersAfter: markerNumbers(
-                        after: counted, at: offset, in: text
+                        after: token.range.upperBound, at: token.end, in: text
                     )
                 ))
             }
@@ -914,7 +917,6 @@ final class PSSearchQuery: NSObject {
             guard !surface.isEmpty, words.count - cursor >= surface.count else {
                 continue
             }
-            let lemmas = Set(line.lemmas)
             var match: Int?
             for first in cursor...(words.count - surface.count) {
                 let text = words[first].text
@@ -926,7 +928,7 @@ final class PSSearchQuery: NSObject {
                     break
                 }
                 if fits, words[first + surface.count - 1].numbersAfter
-                    .contains(where: lemmas.contains) {
+                    .contains(where: line.lemmas.contains) {
                     match = first
                     break
                 }
@@ -938,7 +940,7 @@ final class PSSearchQuery: NSObject {
                 lineValue: line,
                 text: words[first].text,
                 places: words[first].place..<(words[last].place + 1),
-                numbers: words[last].numbersAfter.filter(lemmas.contains)
+                numbers: words[last].numbersAfter.filter(line.lemmas.contains)
             ))
             cursor = last + 1
         }
@@ -958,7 +960,7 @@ final class PSSearchQuery: NSObject {
             let lines = found.filter { $0.text == index }
             guard !lines.isEmpty else { continue }
             let drawn = highlightTokens(in: text)
-            guard drawn.map(\.folded) == tokens[index].map(\.folded) else {
+            guard drawn.elementsEqual(tokens[index], by: { $0.folded == $1.folded }) else {
                 continue
             }
             out[index] = lines.map {
@@ -1059,25 +1061,32 @@ struct PSWordMapLine: Equatable {
     /// Read-side only. The column is as the store ships it and as the index
     /// digest pins it.
     static func lines(in map: String) -> [PSWordMapLine] {
-        var lines: [PSWordMapLine] = []
-        for line in map.components(separatedBy: "\n") {
-            guard let tab = line.range(of: "\t") else { continue }
-            let lemmas = line[tab.upperBound...]
-                .components(separatedBy: " ")
-                .filter { !$0.isEmpty }
-            var surface = String(line[line.startIndex..<tab.lowerBound])
-            // Only a surface with a tag in it goes through the expression,
-            // which 6,878 of the 349,514 lines have. MEASURED 2026-11-21
-            // (`-O`): reading the 1,001 word maps a Strong's search lists took
-            // 18–25 ms with every surface through it, 11–15 ms like this.
-            if surface.contains("<") {
-                surface = surface.replacingOccurrences(of: "<[^>]*>", with: "",
-                                                       options: .regularExpression)
+        var map = map
+        return map.withUTF8 { map in
+            // The column's separators and its tag are ASCII, so its bytes can be
+            // split where its characters would be, for a sixth of the cost.
+            map.split(separator: UInt8(ascii: "\n")).compactMap { line in
+                guard let tab = line.firstIndex(of: UInt8(ascii: "\t")) else { return nil }
+                let surface = withoutTags(line[..<tab])
+                let lemmas = line[(tab + 1)...].split(separator: UInt8(ascii: " "))
+                    .map { String(decoding: $0, as: UTF8.self) }
+                if surface.isEmpty || lemmas.isEmpty { return nil }
+                return PSWordMapLine(surface: surface, lemmas: lemmas)
             }
-            if surface.isEmpty || lemmas.isEmpty { continue }
-            lines.append(PSWordMapLine(surface: surface, lemmas: lemmas))
         }
-        return lines
+    }
+
+    /// `surface` without anything from a `<` to the next `>`. Few have a tag: 6,878
+    /// of the KJV's 349,514 lines.
+    private static func withoutTags(_ surface: Slice<UnsafeBufferPointer<UInt8>>) -> String {
+        var text = ""
+        var rest = surface
+        while let open = rest.firstIndex(of: UInt8(ascii: "<")),
+              let close = rest[open...].firstIndex(of: UInt8(ascii: ">")) {
+            text += String(decoding: rest[..<open], as: UTF8.self)
+            rest = rest[(close + 1)...]
+        }
+        return text + String(decoding: rest, as: UTF8.self)
     }
 }
 
