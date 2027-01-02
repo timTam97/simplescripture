@@ -78,6 +78,9 @@ struct InterlinearChapter: Equatable {
     let script: Script
     /// In reading order, keyed by KJV verse. Verse 0 is a Psalm's title.
     let words: [Int: [InterlinearWord]]
+    /// Which chapter it is (`Gen 1`), for telling two apart without comparing their
+    /// words.
+    var name = ""
 }
 
 /// An original word that carries a number searched for.
@@ -430,6 +433,7 @@ final class PSInterlinearStore: @unchecked Sendable {
             ))
         }
         // A chapter is in one script or the other, whichever its words are in.
-        return InterlinearChapter(script: Self.isHebrew(joined) ? .hebrew : .greek, words: words)
+        return InterlinearChapter(script: Self.isHebrew(joined) ? .hebrew : .greek, words: words,
+                                  name: name)
     }
 }

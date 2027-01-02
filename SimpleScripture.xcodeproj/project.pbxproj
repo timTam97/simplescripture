@@ -65,6 +65,7 @@
 		5A1F70B0000000000000LX08 /* DictionaryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000LX07 /* DictionaryModel.swift */; };
 		5A1F70B0000000000000LX10 /* SwiftUIDictionaryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000LX09 /* SwiftUIDictionaryViews.swift */; };
 		5A1F70B0000000000000IL12 /* SwiftUIInterlinearView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */; };
+		5A1F70B0000000000000IL62 /* InterlinearLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL61 /* InterlinearLayout.swift */; };
 		5A1F70B00000000000ZK002 /* PSModuleController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000ZK001 /* PSModuleController.swift */; };
 		5A1F70B00000000000ZS002 /* SimpleScriptureAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000ZS001 /* SimpleScriptureAppDelegate.swift */; };
 		A100000000000000000001F3 /* PSSearchEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000F3 /* PSSearchEngine.swift */; };
@@ -189,6 +190,7 @@
 		5A1F70B0000000000000LX07 /* DictionaryModel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DictionaryModel.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000LX09 /* SwiftUIDictionaryViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUIDictionaryViews.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SwiftUIInterlinearView.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000IL61 /* InterlinearLayout.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = InterlinearLayout.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000ZK001 /* PSModuleController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PSModuleController.swift; path = Classes/PSModuleController.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000ZS001 /* SimpleScriptureAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SimpleScriptureAppDelegate.swift; path = Classes/SimpleScriptureAppDelegate.swift; sourceTree = "<group>"; };
 		8D1107310486CEB800E47090 /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = misc/icon/Info.plist; sourceTree = "<group>"; };
@@ -477,6 +479,7 @@
 				5A1F70B0000000000000LX07 /* DictionaryModel.swift */,
 				5A1F70B0000000000000LX09 /* SwiftUIDictionaryViews.swift */,
 				5A1F70B0000000000000IL11 /* SwiftUIInterlinearView.swift */,
+				5A1F70B0000000000000IL61 /* InterlinearLayout.swift */,
 				5A1F70B00000000000VTE01 /* PSVerseTextEntry.swift */,
 			);
 			name = "PS-other";
@@ -777,6 +780,7 @@
 				5A1F70B0000000000000LX08 /* DictionaryModel.swift in Sources */,
 				5A1F70B0000000000000LX10 /* SwiftUIDictionaryViews.swift in Sources */,
 				5A1F70B0000000000000IL12 /* SwiftUIInterlinearView.swift in Sources */,
+				5A1F70B0000000000000IL62 /* InterlinearLayout.swift in Sources */,
 				5A1F70B00000000000VTE02 /* PSVerseTextEntry.swift in Sources */,
 				5A1F70B00000000000CTR302 /* PSChapterExpander.swift in Sources */,
 				5A1F70B00000000000CTR202 /* PSBookOSISResolver.swift in Sources */,

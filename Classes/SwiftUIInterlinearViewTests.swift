@@ -14,8 +14,8 @@ final class SwiftUIInterlinearViewTests: XCTestCase {
     // MARK: - Line breaking
 
     private func arrange(_ sizes: [CGSize], width: CGFloat,
-                         rightToLeft: Bool) -> InterlinearFlowLayout.Arrangement {
-        InterlinearFlowLayout.arrange(sizes, width: width, cellGap: 10, lineGap: 20,
+                         rightToLeft: Bool) -> InterlinearFlow.Arrangement {
+        InterlinearFlow.arrange(sizes, width: width, cellGap: 10, lineGap: 20,
                                       isRightToLeft: rightToLeft)
     }
 
@@ -156,14 +156,20 @@ final class SwiftUIInterlinearViewTests: XCTestCase {
         XCTAssertEqual(wide.font(for: longest, from: font), font)
     }
 
+    private func layout(_ words: [InterlinearWord], _ page: InterlinearMetrics,
+                        showsParsing: Bool = false,
+                        showsRedLetters: Bool = false) -> InterlinearVerseLayout {
+        InterlinearVerseLayout(words: words, metrics: page, showsParsing: showsParsing,
+                               showsRedLetters: showsRedLetters)
+    }
+
     /// The size a verse of these words takes, drawn by the view itself. With no
     /// width it is the size the words ask for.
     @MainActor
     private func drawnSize(_ words: [InterlinearWord], script: InterlinearChapter.Script = .hebrew,
                            width: CGFloat?) -> CGSize {
         let view = InterlinearWordsView(
-            words: words, metrics: metrics(20, width: width ?? 370, script: script),
-            showsParsing: false, showsRedLetters: false,
+            layout: layout(words, metrics(20, width: width ?? 370, script: script)),
             pane: ReaderPaneModel(mode: .bible)
         )
         guard let width else {
@@ -226,10 +232,16 @@ final class SwiftUIInterlinearViewTests: XCTestCase {
     // MARK: - A cell's text
 
     private func lines(_ word: InterlinearWord, showsParsing: Bool = false) -> [String] {
-        let page = metrics(20, width: 370)
-        let text = InterlinearText.cell(for: word, metrics: page, originalFont: page.originalFont,
-                                        showsParsing: showsParsing)
-        return String(text.characters).components(separatedBy: "\n")
+        InterlinearText.lines(of: word, showsParsing: showsParsing, isRed: false)
+            .map { $0.pieces.map(\.text).joined() }
+    }
+
+    /// Every piece of a cell's text and what it is.
+    private func inks(_ word: InterlinearWord, showsParsing: Bool = false,
+                      isRed: Bool = false) -> [String: InterlinearInk] {
+        InterlinearText.lines(of: word, showsParsing: showsParsing, isRed: isRed)
+            .flatMap(\.pieces)
+            .reduce(into: [:]) { $0[$1.text.trimmingCharacters(in: .whitespaces)] = $1.ink }
     }
 
     func testACellsLinesAndTheParsingOnlyWhenAsked() {
@@ -258,52 +270,209 @@ final class SwiftUIInterlinearViewTests: XCTestCase {
         XCTAssertEqual(pieces("a < b"), ["+a < b"])
         XCTAssertEqual(pieces("a > b"), ["+a > b"])
 
-        let page = metrics(20, width: 370)
-        let cell = InterlinearText.cell(for: word("אֵ֥ת", gloss: "and <obj.>"), metrics: page,
-                                        originalFont: page.originalFont, showsParsing: false)
-        let colours = cell.runs.map { (String(cell[$0.range].characters), $0.foregroundColor) }
-        XCTAssertTrue(colours.contains { $0.0 == "and " && $0.1 == .primary })
-        XCTAssertTrue(colours.contains { $0.0 == "obj." && $0.1 == .secondary })
+        XCTAssertEqual(inks(word("אֵ֥ת", gloss: "and <obj.>")),
+                       ["אֵ֥ת": .word, "and": .word, "obj.": .faint])
     }
 
     /// Red letters are the English's: the gloss is in the KJV line's red, an
     /// untranslated word in it in a fainter one, and no other line of the cell is.
+    @MainActor
     func testRedLettersColourTheGlossAlone() {
-        let page = metrics(20, width: 370)
         let god = word("θεοῦ", transliteration: "theou", gloss: "<the> of God", parsing: "N-GSM")
-        let colours = { (isRed: Bool) in
-            let cell = InterlinearText.cell(for: god, metrics: page, originalFont: page.originalFont,
-                                            showsParsing: true, isRed: isRed)
-            return cell.runs.reduce(into: [String: Color]()) { colours, run in
-                let text = String(cell[run.range].characters)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { colours[text] = run.foregroundColor }
-            }
+        XCTAssertEqual(inks(god, showsParsing: true, isRed: true), [
+            "θεοῦ": .word, "theou": .faint, "the": .faintChrist, "of God": .christ,
+            "N-GSM": .faint,
+        ])
+        XCTAssertEqual(inks(god, showsParsing: true), [
+            "θεοῦ": .word, "theou": .faint, "the": .faint, "of God": .word, "N-GSM": .faint,
+        ])
+        // The colours of the KJV line.
+        XCTAssertEqual(InterlinearInk.christ.colour, .wordOfChrist)
+        XCTAssertEqual(InterlinearInk.word.colour, .label)
+        XCTAssertEqual(InterlinearInk.faint.colour, .secondaryLabel)
+
+        // A word is one of Christ's or not, and the row shows it or does not.
+        var christs = god
+        christs.isWordOfChrist = true
+        let page = metrics(20, width: 370, script: .greek)
+        for (word, shows, isRed) in [(christs, true, true), (christs, false, false),
+                                     (god, true, false)] {
+            XCTAssertEqual(try redShare(of: layout([word], page, showsRedLetters: shows)) > 0,
+                           isRed)
         }
-        XCTAssertEqual(colours(true), [
-            "θεοῦ": .primary, "theou": .secondary, "the": .wordOfChrist.opacity(0.7),
-            "of God": .wordOfChrist, "N-GSM": .secondary,
-        ])
-        XCTAssertEqual(colours(false), [
-            "θεοῦ": .primary, "theou": .secondary, "the": .secondary,
-            "of God": .primary, "N-GSM": .secondary,
-        ])
+    }
+
+    /// The view of `layout` as it is drawn in light mode, at two pixels to a point.
+    @MainActor
+    private func picture(of layout: InterlinearVerseLayout, marked: Set<Int> = [],
+                         flashed: Int? = nil) throws -> CGImage {
+        let view = InterlinearWordsUIView()
+        view.overrideUserInterfaceStyle = .light
+        view.traitOverrides.displayScale = 2
+        view.show(layout, marked: marked, flashed: flashed)
+        view.frame = CGRect(origin: .zero, size: layout.measured(width: 370).size)
+        view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.preferredRange = .standard
+        return try XCTUnwrap(UIGraphicsImageRenderer(size: view.bounds.size, format: format).image {
+            UIColor.white.setFill()
+            $0.fill(view.bounds)
+            view.layer.sublayers?.forEach { $0.displayIfNeeded() }
+            view.layer.render(in: $0.cgContext)
+        }.cgImage)
+    }
+
+    /// How much of a picture, or of `area` of it in points, `isColour` is true of.
+    private func share(of picture: CGImage, in area: CGRect? = nil,
+                       _ isColour: (_ red: Int, _ green: Int, _ blue: Int) -> Bool) throws -> Double {
+        let scaled = area.map { $0.applying(CGAffineTransform(scaleX: 2, y: 2)).integral }
+        let part = try XCTUnwrap(scaled.map { picture.cropping(to: $0) } ?? picture)
+        var pixels = [UInt8](repeating: 0, count: part.width * part.height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: part.width, height: part.height, bitsPerComponent: 8,
+            bytesPerRow: part.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+        let found = stride(from: 0, to: pixels.count, by: 4).count {
+            isColour(Int(pixels[$0]), Int(pixels[$0 + 1]), Int(pixels[$0 + 2]))
+        }
+        return Double(found) / Double(part.width * part.height)
+    }
+
+    @MainActor
+    private func redShare(of layout: InterlinearVerseLayout) throws -> Double {
+        try share(of: try picture(of: layout)) { $0 > $1 + 80 && $0 > $2 + 80 }
     }
 
     /// A search's mark is the KJV line's, black on yellow, on the original word
-    /// alone: the gloss is not what was searched for.
-    func testASearchMarksTheOriginalWordOfACell() {
-        let page = metrics(20, width: 370)
-        let god = word("אֱלֹהִ֑ים", transliteration: "elohim", gloss: "God")
-        let cell = { (isMarked: Bool) in
-            InterlinearText.cell(for: god, metrics: page, originalFont: page.originalFont,
-                                 showsParsing: false, isMarked: isMarked)
+    /// alone: the gloss is not what was searched for. A flash goes over it.
+    @MainActor
+    func testASearchMarksTheOriginalWordOfACell() throws {
+        let words = (0..<2).map {
+            InterlinearWord(id: $0, verse: 1, original: "אֱלֹהִ֑ים", transliteration: "elohim",
+                            gloss: "God", strongs: [], parsing: nil)
         }
-        let marked = cell(true)
-        let jacketed = marked.runs.filter { $0.backgroundColor == .yellow }
-        XCTAssertEqual(jacketed.map { String(marked[$0.range].characters) }, ["אֱלֹהִ֑ים"])
-        XCTAssertEqual(jacketed.map(\.foregroundColor), [.black])
-        XCTAssertTrue(cell(false).runs.allSatisfy { $0.backgroundColor == nil })
+        let layout = layout(words, metrics(20, width: 370))
+        let measured = layout.measured(width: 370)
+        let line = try XCTUnwrap(measured.cells[1].lines.first)
+        func yellow(_ picture: CGImage, _ word: Int, below: Bool) throws -> Double {
+            let frame = measured.frames[word]
+            let area = below
+                ? CGRect(x: frame.minX, y: frame.minY + line.bottom + 1,
+                         width: frame.width, height: frame.height - line.bottom - 1)
+                : CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: line.bottom)
+            return try share(of: picture, in: area) { $0 > 200 && $1 > 150 && $2 < 100 }
+        }
+        let marked = try picture(of: layout, marked: [1])
+        XCTAssertGreaterThan(try yellow(marked, 1, below: false), 0.5)
+        XCTAssertEqual(try yellow(marked, 1, below: true), 0)
+        XCTAssertEqual(try yellow(marked, 0, below: false), 0)
+        XCTAssertEqual(try yellow(try picture(of: layout), 1, below: false), 0)
+
+        let flashed = try picture(of: layout, marked: [1], flashed: 1)
+        XCTAssertEqual(try yellow(flashed, 1, below: false), 0, "The mark hides the flash.")
+        XCTAssertGreaterThan(try share(of: flashed, in: measured.frames[1]) { $2 > $0 + 60 }, 0.5)
+        XCTAssertEqual(try share(of: flashed, in: measured.frames[0]) { $2 > $0 + 60 }, 0)
+    }
+
+    /// Every word is drawn, inside its own cell, in both scripts.
+    @MainActor
+    func testEveryWordOfAVerseIsDrawnInItsCell() throws {
+        for ref in ["Genesis 1", "John 3", "Daniel 2"] {
+            let chapter = try XCTUnwrap(PSInterlinearStore.shared?.chapter(module: "KJV", ref: ref))
+            let words = try XCTUnwrap(chapter.words[5])
+            let layout = layout(words, metrics(20, width: 370, script: chapter.script),
+                                showsParsing: true)
+            let frames = layout.measured(width: 370).frames
+            let drawn = try picture(of: layout)
+            for (word, frame) in zip(words, frames) {
+                XCTAssertGreaterThan(try share(of: drawn, in: frame) { $0 + $1 + $2 < 300 }, 0.01,
+                                     "\(ref): \(word.original) is not drawn.")
+            }
+            // Side by side, and under one another.
+            for (index, frame) in frames.enumerated() {
+                XCTAssertTrue(CGRect(x: 0, y: 0, width: 370, height: 10_000).contains(frame), ref)
+                XCTAssertFalse(frames.dropFirst(index + 1).contains { $0.intersects(frame) }, ref)
+            }
+        }
+    }
+
+    /// A page measures its verses in the background, and a row that asks first gets the
+    /// same answer.
+    func testAPagePreparedAheadIsThePageARowMeasures() async throws {
+        let chapter = try XCTUnwrap(PSInterlinearStore.shared?.chapter(module: "KJV", ref: "Psalms 3"))
+        let key = InterlinearPage.Key(
+            chapter: chapter.name, metrics: metrics(20, width: 370), showsParsing: true,
+            showsRedLetters: true
+        )
+        let prepared = InterlinearPage(chapter, key: key), other = InterlinearPage(chapter, key: key)
+        XCTAssertEqual(prepared.verses.keys.sorted(), Array(0...8))
+        await Task.detached { prepared.prepare(from: 4) }.value
+        for (verse, layout) in other.verses {
+            let measured = layout.measured(width: 370)
+            XCTAssertEqual(prepared.verses[verse]?.measured(width: 370).frames, measured.frames)
+            XCTAssertEqual(measured.cells.count, chapter.words[verse]?.count)
+        }
+    }
+
+    /// A tap is answered by the word it is on or just beside, and by none between lines.
+    func testATapFindsTheWordItIsOn() {
+        let words = (0..<3).map { index in
+            InterlinearWord(id: 40 + index, verse: 2, original: "אֵת", transliteration: "et",
+                            gloss: "word", strongs: [], parsing: nil)
+        }
+        let layout = layout(words, metrics(20, width: 370))
+        for (word, frame) in zip(words, layout.measured(width: 370).frames) {
+            let margin = layout.metrics.flashMargin
+            XCTAssertEqual(layout.word(at: CGPoint(x: frame.midX, y: frame.midY), width: 370), word)
+            XCTAssertEqual(layout.word(at: CGPoint(x: frame.minX - margin + 0.5, y: frame.midY),
+                                       width: 370), word)
+            XCTAssertNil(layout.word(at: CGPoint(x: frame.midX, y: frame.maxY + margin + 1),
+                                     width: 370))
+        }
+        XCTAssertNil(layout.word(at: CGPoint(x: 5, y: 5), width: 370), "The line's blank end.")
+    }
+
+    /// What VoiceOver and the UI tests find: a button a word, in reading order.
+    @MainActor
+    func testEveryWordIsAButtonForVoiceOver() throws {
+        let chapter = try XCTUnwrap(PSInterlinearStore.shared?.chapter(module: "KJV", ref: "Genesis 1"))
+        let words = try XCTUnwrap(chapter.words[2])
+        var opened: [InterlinearWord] = []
+        for showsParsing in [true, false] {
+            let view = InterlinearWordsUIView()
+            view.open = { opened.append($0) }
+            view.show(layout(words, metrics(20, width: 370), showsParsing: showsParsing),
+                      marked: [], flashed: nil)
+            view.frame = CGRect(x: 0, y: 0, width: 370, height: 800)
+            view.layoutIfNeeded()
+            let elements = try XCTUnwrap(view.accessibilityElements as? [UIAccessibilityElement])
+            XCTAssertEqual(elements.map(\.accessibilityIdentifier),
+                           words.indices.map { "interlinear.word.2.\($0)" })
+            XCTAssertTrue(elements.allSatisfy { $0.accessibilityTraits == .button })
+            XCTAssertEqual(elements.map(\.accessibilityValue),
+                           words.map { showsParsing ? $0.parsing?.description : nil })
+            XCTAssertEqual(elements.map(\.accessibilityFrameInContainerSpace),
+                           layout(words, metrics(20, width: 370), showsParsing: showsParsing)
+                               .measured(width: 370).frames)
+            let label = try XCTUnwrap(elements.first?.accessibilityAttributedLabel)
+            XCTAssertEqual(label.string, "\(words[0].gloss), \(words[0].original)")
+            // The word in its own language's voice, and the gloss in the reader's.
+            let at = label.length - 1
+            XCTAssertEqual(label.attribute(.accessibilitySpeechLanguage, at: at, effectiveRange: nil)
+                as? String, "he-IL")
+            XCTAssertNil(label.attribute(.accessibilitySpeechLanguage, at: 0, effectiveRange: nil))
+        }
+        let view = InterlinearWordsUIView()
+        view.open = { opened.append($0) }
+        view.show(layout(words, metrics(20, width: 370)), marked: [], flashed: nil)
+        view.frame = CGRect(x: 0, y: 0, width: 370, height: 800)
+        view.layoutIfNeeded()
+        XCTAssertTrue(try XCTUnwrap(view.accessibilityElements?[3] as? UIAccessibilityElement)
+            .accessibilityActivate())
+        XCTAssertEqual(opened, [words[3]])
     }
 
     /// A flash reaches a little outside its cell, and never to the next one.

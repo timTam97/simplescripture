@@ -6,12 +6,11 @@
 //  cells, one per word, that wraps at the page's edge. Hebrew and Aramaic run
 //  from the right, Greek from the left.
 //
-//  ── One `Text` per word ───────────────────────────────────────────────────
+//  ── One view per verse ────────────────────────────────────────────────────
 //
-//  A cell's lines (the word, its transliteration, its gloss, its parsing) are
-//  the lines of ONE `Text`, not a stack of four. A chapter can have over 1,200
-//  words and a verse over 50, and a row builds all of its cells as it scrolls
-//  in, so what a cell costs is what scrolling costs.
+//  A chapter can have over 1,200 words and a verse over 50, and a row builds all
+//  of itself as it scrolls in. So a word is not a view: a verse's words are laid
+//  out ahead of time (`InterlinearLayout.swift`) and one view draws them.
 //
 //  ── Sizes ─────────────────────────────────────────────────────────────────
 //
@@ -30,6 +29,8 @@ import UIKit
 struct InterlinearMetrics: Equatable {
     let script: InterlinearChapter.Script
     let fontName: String
+    /// Pixels to a point.
+    let displayScale: CGFloat
 
     /// How wide the KJV line and the words under it are. They share both edges.
     let columnWidth: CGFloat
@@ -59,8 +60,9 @@ struct InterlinearMetrics: Equatable {
     /// a size that has grown already, so that the gaps and the widest cell grow
     /// with them.
     init(style: ChapterTextRenderer.Style, script: InterlinearChapter.Script,
-         availableWidth: CGFloat, textScale: CGFloat = 1) {
+         availableWidth: CGFloat, textScale: CGFloat = 1, displayScale: CGFloat = 3) {
         self.script = script
+        self.displayScale = displayScale
         fontName = style.fontName
         let body = style.fontSize * textScale
 
@@ -80,6 +82,11 @@ struct InterlinearMetrics: Equatable {
         gapAboveWords = body * 0.3
         gapAfterVerse = body * (1.6 + 0.8 * spread)
         flashMargin = cellGap * 0.35
+    }
+
+    /// The lines of a cell, from the top.
+    enum Line {
+        case original, transliteration, gloss, parsing
     }
 
     /// The longest line of KJV text the column allows, in ems of the font.
@@ -125,235 +132,269 @@ struct InterlinearMetrics: Equatable {
     }
 }
 
-// MARK: - The flow
-
-/// Sets its subviews one after another along lines as wide as it is offered,
-/// starting a line when the next one does not fit.
-///
-/// It takes all the width it is offered, so right-to-left words start at the
-/// page's right edge however few they are.
-struct InterlinearFlowLayout: Layout {
-    var isRightToLeft: Bool
-    var cellGap: CGFloat
-    var lineGap: CGFloat
-    var maximumCellWidth: CGFloat
-
-    /// Where each cell goes, in a page whose top left corner is the origin.
-    struct Arrangement: Equatable {
-        var frames: [CGRect] = []
-        var height: CGFloat = 0
-    }
-
-    /// The last measurement. A verse's block is asked for its size several times
-    /// for each time it is placed, and measuring its texts is the cost.
-    struct Cache {
-        var width: CGFloat?
-        var cells: [Cell] = []
-        var arrangement = Arrangement()
-    }
-
-    /// A cell as measured: what it was offered, and what it took.
-    struct Cell {
-        var proposal: ProposedViewSize
-        var size: CGSize
-    }
-
-    /// Line breaking, apart from any view.
-    ///
-    /// A cell wider than the page is given a line and the page's width. Every
-    /// line is as tall as its tallest cell, with the tops aligned.
-    static func arrange(_ sizes: [CGSize], width: CGFloat, cellGap: CGFloat,
-                        lineGap: CGFloat, isRightToLeft: Bool) -> Arrangement {
-        var arrangement = Arrangement()
-        arrangement.frames.reserveCapacity(sizes.count)
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        for size in sizes {
-            let cell = CGSize(width: min(size.width, width), height: size.height)
-            // Half a point, so that rounding does not break a line that fits.
-            if x > 0, x + cell.width > width + 0.5 {
-                x = 0
-                y += lineHeight + lineGap
-                lineHeight = 0
-            }
-            let leading = isRightToLeft ? width - x - cell.width : x
-            arrangement.frames.append(CGRect(origin: CGPoint(x: leading, y: y), size: cell))
-            x += cell.width + cellGap
-            lineHeight = max(lineHeight, cell.height)
-        }
-        arrangement.height = y + lineHeight
-        return arrangement
-    }
-
-    func makeCache(subviews: Subviews) -> Cache { Cache() }
-
-    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
-                      cache: inout Cache) -> CGSize {
-        let width = proposal.replacingUnspecifiedDimensions(
-            by: CGSize(width: CGFloat.greatestFiniteMagnitude, height: 0)
-        ).width
-        measure(subviews, width: width, cache: &cache)
-        let used = cache.arrangement.frames.map(\.maxX).max() ?? 0
-        return CGSize(width: width < .greatestFiniteMagnitude ? width : used,
-                      height: cache.arrangement.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
-                       subviews: Subviews, cache: inout Cache) {
-        measure(subviews, width: bounds.width, cache: &cache)
-        for index in subviews.indices {
-            let frame = cache.arrangement.frames[index]
-            subviews[index].place(
-                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                proposal: cache.cells[index].proposal
-            )
-        }
-    }
-
-    // The default implementations ask every cell for its guides. The words line
-    // up with nothing outside the block.
-    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect,
-                           proposal: ProposedViewSize, subviews: Subviews,
-                           cache: inout Cache) -> CGFloat? { nil }
-    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect,
-                           proposal: ProposedViewSize, subviews: Subviews,
-                           cache: inout Cache) -> CGFloat? { nil }
-
-    private func measure(_ subviews: Subviews, width: CGFloat, cache: inout Cache) {
-        guard cache.width != width || cache.cells.count != subviews.count else { return }
-        cache.width = width
-        cache.cells = subviews.map { cell($0, width: width) }
-        cache.arrangement = Self.arrange(
-            cache.cells.map(\.size), width: width, cellGap: cellGap,
-            lineGap: lineGap,
-            // Asked for its ideal size it has no width, and so no right edge to
-            // start from. It is placed in the width it then gets.
-            isRightToLeft: isRightToLeft && width < .greatestFiniteMagnitude
-        )
-    }
-
-    /// A cell is as wide as its longest line, up to `maximumCellWidth` or its
-    /// longest single word, whichever is wider, and never wider than the page.
-    private func cell(_ subview: LayoutSubview, width: CGFloat) -> Cell {
-        let ideal = subview.sizeThatFits(.unspecified)
-        guard ideal.width > min(maximumCellWidth, width) else {
-            return Cell(proposal: .unspecified, size: ideal)
-        }
-        let word = subview[InterlinearUnbreakableWidth.self]?() ?? 0
-        let proposal = ProposedViewSize(
-            width: min(max(maximumCellWidth, word), width), height: nil
-        )
-        return Cell(proposal: proposal, size: subview.sizeThatFits(proposal))
-    }
-}
-
-/// The narrowest a cell can be without breaking a word in two. A closure, because
-/// only a cell that has to wrap is asked.
-struct InterlinearUnbreakableWidth: LayoutValueKey {
-    static let defaultValue: (() -> CGFloat)? = nil
-}
-
 // MARK: - A verse's words
 
 /// The original words of one verse, or of a Psalm's title.
 struct InterlinearWordsView: View {
-    let words: [InterlinearWord]
-    let metrics: InterlinearMetrics
-    let showsParsing: Bool
-    let showsRedLetters: Bool
+    let layout: InterlinearVerseLayout
     let pane: ReaderPaneModel
 
     var body: some View {
-        let flashed = pane.flashedInterlinearWord
+        let words = layout.words
+        let first = words.first?.id ?? 0
         let searched = pane.searchHighlightStrongs
-        let first = words.first?.id ?? 0, last = words.last?.id ?? 0
-        InterlinearFlowLayout(
-            isRightToLeft: metrics.script.isRightToLeft,
-            cellGap: metrics.cellGap,
-            lineGap: metrics.lineGap,
-            maximumCellWidth: metrics.maximumCellWidth
-        ) {
-            let font = metrics.originalFont
-            ForEach(words) { word in
-                InterlinearWordCell(
-                    word: word, metrics: metrics, originalFont: font,
-                    showsParsing: showsParsing,
-                    isRed: showsRedLetters && word.isWordOfChrist,
-                    isSearched: InterlinearText.isMarked(word, forSearch: searched),
-                    isFlashed: word.id == flashed
-                )
-                    .onTapGesture {
+        InterlinearWordsSurface(
+            layout: layout,
+            marked: searched.isEmpty ? [] : Set(words.indices.filter {
+                InterlinearText.isMarked(words[$0], forSearch: searched)
+            }),
+            // Ids count up through the chapter.
+            flashed: pane.flashedInterlinearWord.map { $0 - first }
+                .flatMap { words.indices.contains($0) ? $0 : nil },
+            open: pane.openInterlinearWord
+        )
+        .allowsHitTesting(false)
+        .overlay {
+            // The taps are SwiftUI's, so that a drag from a word scrolls the chapter and a
+            // swipe from one turns the page.
+            GeometryReader { proxy in
+                Color.clear
+                    .contentShape(InterlinearCellsShape(layout: layout))
+                    .onTapGesture { point in
                         // The verse above it can have text selected.
-                        guard !ReaderTextSelection.isShowing else { return }
+                        guard !ReaderTextSelection.isShowing,
+                              let word = layout.word(at: point, width: proxy.size.width)
+                        else { return }
                         pane.openInterlinearWord(word)
                     }
-                    .accessibilityLabel { _ in
-                        InterlinearSpokenWord(original: word.original, gloss: word.gloss,
-                                              script: metrics.script)
-                    }
-                    .accessibilityValue(Text(word.parsing?.description ?? ""),
-                                        isEnabled: showsParsing && word.parsing != nil)
-                    .accessibilityAddTraits(.isButton)
-                    // In the order they are read. Left to itself SwiftUI goes by
-                    // where they are, from the left, and reads a line of Hebrew
-                    // backwards (MEASURED, iOS 27.3, from the view's own
-                    // `accessibilityElements`, with and without this). No UI test
-                    // can see it: a hierarchy dump sorts them by place either way.
-                    .accessibilitySortPriority(Double(last - word.id + 1))
-                    .accessibilityIdentifier(
-                        "interlinear.word.\(word.verse).\(word.id - first)"
-                    )
             }
+            .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(InterlinearText.containerLabel(
-            script: metrics.script, verse: words.first?.verse ?? 0
+            script: layout.metrics.script, verse: words.first?.verse ?? 0
         ))
     }
 }
 
-/// One word: the original, its transliteration, its gloss and, with the Morph
-/// row on, its parsing, each on a line of its own.
-private struct InterlinearWordCell: View {
-    let word: InterlinearWord
-    let metrics: InterlinearMetrics
-    let originalFont: UIFont
-    let showsParsing: Bool
-    /// Whether its gloss is in red letters.
-    let isRed: Bool
-    /// Whether it carries a number the open search result is for.
-    let isSearched: Bool
-    /// Whether a tap has just landed on it.
-    let isFlashed: Bool
+/// Where a tap is on a word: each cell and the margin its flash has.
+private struct InterlinearCellsShape: Shape {
+    let layout: InterlinearVerseLayout
 
-    var body: some View {
-        // The flash goes over the search's yellow, and takes its black text with
-        // it, for the reasons in `ChapterTextRenderer.flashStrongsWord`.
-        Text(InterlinearText.cell(for: word, metrics: metrics, originalFont: originalFont,
-                                  showsParsing: showsParsing, isRed: isRed,
-                                  isMarked: isSearched && !isFlashed))
-            // The lines start where the script does.
-            .multilineTextAlignment(metrics.script.isRightToLeft ? .trailing : .leading)
-            .layoutValue(key: InterlinearUnbreakableWidth.self,
-                         value: { [metrics, word] in metrics.unbreakableWidth(of: word) })
-            // A tap is answered where the flash is drawn: a little outside the
-            // cell, which for a word as short as the Greek article is narrow.
-            .contentShape(.rect.inset(by: -metrics.flashMargin))
-            .background {
-                if isFlashed {
-                    RoundedRectangle(cornerRadius: metrics.flashMargin, style: .continuous)
-                        .fill(ChapterTextRenderer.strongsFlashColour)
-                        .padding(-metrics.flashMargin)
-                }
+    nonisolated func path(in rect: CGRect) -> Path {
+        let margin = layout.metrics.flashMargin
+        return Path { path in
+            for frame in layout.measured(width: rect.width).frames {
+                path.addRect(frame.insetBy(dx: -margin, dy: -margin))
             }
+        }
     }
 }
 
-/// What VoiceOver says for a word, as the content of an accessibility label: the
-/// gloss, then the word in its own language's voice.
+/// The view that draws a verse's words.
+private struct InterlinearWordsSurface: UIViewRepresentable {
+    let layout: InterlinearVerseLayout
+    /// The words an open search result is for, and the one a tap has just landed on, by
+    /// their places in the verse.
+    let marked: Set<Int>
+    let flashed: Int?
+    let open: @MainActor (InterlinearWord) -> Void
+
+    func makeUIView(context: Context) -> InterlinearWordsUIView { InterlinearWordsUIView() }
+
+    func updateUIView(_ view: InterlinearWordsUIView, context: Context) {
+        view.open = open
+        view.show(layout, marked: marked, flashed: flashed)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: InterlinearWordsUIView,
+                      context: Context) -> CGSize? {
+        layout.measured(width: proposal.width).size
+    }
+}
+
+/// Draws a verse's words, **a layer to each line of them**. A view's own drawing is one
+/// bitmap, which for a long verse at a large text size is taller than can be drawn.
+final class InterlinearWordsUIView: UIView {
+    var open: @MainActor (InterlinearWord) -> Void = { _ in }
+
+    private var layout: InterlinearVerseLayout?
+    private var measured: InterlinearVerseLayout.Measured?
+    private var marked: Set<Int> = []
+    private var flashed: Int?
+    private var lines: [LineLayer] = []
+    private let flash = CALayer()
+    private var elements: [UIAccessibilityElement]?
+
+    /// One line of words.
+    private final class LineLayer: CALayer {
+        /// Places of the words in the verse.
+        var words: Range<Int> = 0..<0
+        weak var owner: InterlinearWordsUIView?
+
+        override func draw(in context: CGContext) {
+            owner?.draw(words, in: context, origin: frame.origin)
+        }
+
+        /// Nothing here fades: a line is redrawn, or the flash moved, in one frame.
+        override func action(forKey event: String) -> (any CAAction)? { NSNull() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        flash.isHidden = true
+        flash.cornerCurve = .continuous
+        layer.addSublayer(flash)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self,
+                                 UITraitDisplayScale.self]) { (view: Self, _) in
+            view.setLines()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ layout: InterlinearVerseLayout, marked: Set<Int>, flashed: Int?) {
+        if layout !== self.layout {
+            self.layout = layout
+            self.marked = marked
+            self.flashed = flashed
+            measured = nil
+            setNeedsLayout()
+            return
+        }
+        guard marked != self.marked || flashed != self.flashed else { return }
+        // The flash goes over a search's yellow, and takes its black text with it.
+        let changed = marked.symmetricDifference(self.marked)
+            .union([flashed, self.flashed].compactMap { $0 }.filter(marked.contains))
+        self.marked = marked
+        self.flashed = flashed
+        for line in lines where changed.contains(where: line.words.contains) {
+            line.setNeedsDisplay()
+        }
+        setFlash()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let layout, bounds.width > 0, measured?.width != bounds.width else { return }
+        measured = layout.measured(width: bounds.width)
+        elements = nil
+        setLines()
+        setFlash()
+    }
+
+    /// Gives each line of words a layer where it is, and has it drawn.
+    private func setLines() {
+        guard let layout, let measured else { return }
+        // Points, accents and a slanted letter reach outside their lines.
+        let margin = layout.metrics.originalSize / 2
+        var words: [Range<Int>] = []
+        for (index, frame) in measured.frames.enumerated() {
+            if let last = words.last, measured.frames[last.lowerBound].minY == frame.minY {
+                words[words.count - 1] = last.lowerBound..<(index + 1)
+            } else {
+                words.append(index..<(index + 1))
+            }
+        }
+        while lines.count > words.count { lines.removeLast().removeFromSuperlayer() }
+        while lines.count < words.count {
+            let line = LineLayer()
+            line.owner = self
+            layer.addSublayer(line)
+            lines.append(line)
+        }
+        for (line, words) in zip(lines, words) {
+            line.words = words
+            line.contentsScale = traitCollection.displayScale
+            line.frame = measured.frames[words]
+                .reduce(CGRect.null) { $0.union($1) }
+                .insetBy(dx: -margin, dy: -margin)
+                .integral
+            line.setNeedsDisplay()
+        }
+    }
+
+    private func setFlash() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let flashed, let layout, let measured, measured.frames.indices.contains(flashed) {
+            let margin = layout.metrics.flashMargin
+            flash.frame = measured.frames[flashed].insetBy(dx: -margin, dy: -margin)
+            flash.cornerRadius = margin
+            flash.backgroundColor = ChapterTextRenderer.strongsFlashUIColour
+                .resolvedColor(with: traitCollection).cgColor
+            flash.isHidden = false
+        } else {
+            flash.isHidden = true
+        }
+        CATransaction.commit()
+    }
+
+    private func draw(_ words: Range<Int>, in context: CGContext, origin: CGPoint) {
+        guard let measured else { return }
+        traitCollection.performAsCurrent {
+            for index in words {
+                let frame = measured.frames[index]
+                measured.cells[index].draw(
+                    at: CGPoint(x: frame.minX - origin.x, y: frame.minY - origin.y),
+                    in: context, isMarked: marked.contains(index) && index != flashed
+                )
+            }
+        }
+    }
+
+    // MARK: Accessibility
+
+    /// A button for each word, in reading order, made when something asks: for a verse
+    /// that is scrolled past with VoiceOver off, never.
+    override var accessibilityElements: [Any]? {
+        get {
+            if let elements { return elements }
+            guard let layout, let measured else { return nil }
+            let first = layout.words.first?.id ?? 0
+            let made = zip(layout.words, measured.frames).map { word, frame in
+                let element = WordElement(accessibilityContainer: self)
+                element.activate = { [weak self] in self?.open(word) }
+                element.accessibilityFrameInContainerSpace = frame
+                element.accessibilityAttributedLabel = Self.spoken(
+                    word, script: layout.metrics.script
+                )
+                element.accessibilityValue = layout.showsParsing ? word.parsing?.description : nil
+                element.accessibilityTraits = .button
+                element.accessibilityIdentifier = "interlinear.word.\(word.verse).\(word.id - first)"
+                return element
+            }
+            elements = made
+            return made
+        }
+        set {}
+    }
+
+    private final class WordElement: UIAccessibilityElement {
+        var activate: () -> Void = {}
+
+        override func accessibilityActivate() -> Bool {
+            activate()
+            return true
+        }
+    }
+
+    /// What VoiceOver says for a word, as in the study popup (`InterlinearSpokenWord`).
+    private static func spoken(_ word: InterlinearWord,
+                               script: InterlinearChapter.Script) -> NSAttributedString {
+        let gloss = InterlinearText.spokenGloss(word.gloss)
+        let spoken = NSMutableAttributedString(string: gloss.isEmpty ? "" : "\(gloss), ")
+        spoken.append(NSAttributedString(string: word.original, attributes: [
+            .accessibilitySpeechLanguage: script == .hebrew ? "he-IL" : "el-GR",
+        ]))
+        return spoken
+    }
+}
+
+/// What VoiceOver says for a word in the study popup, as the content of an accessibility
+/// label: the gloss, then the word in its own language's voice.
 ///
 /// Two `Text`s, because SwiftUI gives VoiceOver a language for a whole `Text` and
 /// drops it from a run inside one: an `AttributedString`'s `languageIdentifier`
@@ -377,108 +418,14 @@ struct InterlinearSpokenWord: View {
     }
 }
 
-/// The text of a cell, kept apart from the view so that it can be read in a test.
-enum InterlinearText {
-    /// Whether an open Strong's search result marks the word. `numbers` are what
-    /// the KJV's words are marked by (`searchHighlightStrongs`): the number
-    /// searched for, an `H` one both with and without its leading zero.
-    static func isMarked(_ word: InterlinearWord, forSearch numbers: [String]) -> Bool {
-        word.strongs.contains(where: numbers.contains)
-    }
-
-    /// `isMarked` puts a search's highlight on the original word, in the colours
-    /// the KJV's words get (`ChapterTextRenderer.jacket`). `isRed` is for the gloss
-    /// alone: the red is the English Bible's, and the other lines are not English.
-    static func cell(for word: InterlinearWord, metrics: InterlinearMetrics,
-                     originalFont: UIFont, showsParsing: Bool,
-                     isRed: Bool = false, isMarked: Bool = false) -> AttributedString {
-        var out = AttributedString(word.original)
-        out.font = Font(metrics.font(for: word.original, from: originalFont))
-        out.foregroundColor = isMarked ? .black : .primary
-        if isMarked { out.backgroundColor = .yellow }
-
-        func add(_ line: AttributedString) {
-            guard !line.characters.isEmpty else { return }
-            out += AttributedString("\n") + line
-        }
-
-        var transliteration = AttributedString(word.transliteration)
-        transliteration.font = Font.custom(
-            metrics.fontName, fixedSize: metrics.transliterationSize
-        ).italic()
-        transliteration.foregroundColor = .secondary
-        add(transliteration)
-
-        var gloss = Self.gloss(of: word, isRed: isRed)
-        gloss.font = .custom(metrics.fontName, fixedSize: metrics.glossSize)
-        add(gloss)
-
-        if showsParsing, let parsing = word.parsing {
-            var abbreviation = AttributedString(parsing.abbreviation)
-            abbreviation.font = .custom(metrics.fontName, fixedSize: metrics.parsingSize)
-            abbreviation.foregroundColor = .secondary
-            add(abbreviation)
-        }
-        return out
-    }
-
-    /// A word's gloss without its angle brackets, what stood between them set
-    /// back in grey, or in red letters in a fainter red. In no font: a cell and
-    /// the study popup set their own.
-    static func gloss(of word: InterlinearWord, isRed: Bool = false) -> AttributedString {
-        let colour: Color = isRed ? .wordOfChrist : .primary
-        let faint: Color = isRed ? .wordOfChrist.opacity(0.7) : .secondary
-        return glossPieces(word.gloss).reduce(into: AttributedString()) { gloss, piece in
+extension InterlinearText {
+    /// A word's gloss for the study popup, without its angle brackets and what stood
+    /// between them set back in grey. In no font: the popup sets its own.
+    static func gloss(of word: InterlinearWord) -> AttributedString {
+        glossPieces(word.gloss).reduce(into: AttributedString()) { gloss, piece in
             var text = AttributedString(piece.text)
-            text.foregroundColor = piece.isUntranslated ? faint : colour
+            text.foregroundColor = piece.isUntranslated ? .secondary : .primary
             gloss += text
         }
-    }
-
-    /// A gloss with the angle brackets taken out, and what stood between them
-    /// told apart: `<it> was` is "it", not translated, and " was".
-    static func glossPieces(_ gloss: String) -> [(text: String, isUntranslated: Bool)] {
-        var pieces: [(text: String, isUntranslated: Bool)] = []
-        var rest = Substring(gloss)
-        while let open = rest.firstIndex(of: "<"),
-              let close = rest[open...].firstIndex(of: ">") {
-            pieces.append((String(rest[..<open]), false))
-            pieces.append((String(rest[rest.index(after: open)..<close]), true))
-            rest = rest[rest.index(after: close)...]
-        }
-        pieces.append((String(rest), false))
-        return pieces.filter { !$0.text.isEmpty }
-    }
-
-    // MARK: VoiceOver
-
-    /// A word's gloss for VoiceOver, which would read out brackets of either kind.
-    static func spokenGloss(_ gloss: String) -> String {
-        gloss.filter { !"<>[]".contains($0) }
-    }
-
-    /// The name of a verse's words as a group, and of a Psalm's title's (verse 0).
-    static func containerLabel(script: InterlinearChapter.Script, verse: Int) -> String {
-        guard verse > 0 else { return String(localized: "InterlinearHebrewTitleWords") }
-        return String.localizedStringWithFormat(
-            script == .hebrew
-                ? String(localized: "InterlinearHebrewVerseWords")
-                : String(localized: "InterlinearGreekVerseWords"),
-            verse
-        )
-    }
-
-    // MARK: Copying
-
-    /// The words as one text with the reference under it. A maqaf joins its word
-    /// to the next, so nothing goes between those two. The reference has a line
-    /// of its own, so that neither line mixes the two directions.
-    static func copied(_ words: [InterlinearWord], reference: String) -> String {
-        var text = ""
-        for word in words {
-            if !text.isEmpty, text.unicodeScalars.last != "\u{05BE}" { text += " " }
-            text += word.original
-        }
-        return "\(text)\n\(reference)"
     }
 }

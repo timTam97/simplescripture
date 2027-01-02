@@ -255,6 +255,35 @@ final class ReaderPaneModel {
     /// makes them so in the KJV line.
     private(set) var showsInterlinearRedLetters = false
 
+    /// The last pages of original words laid out, newest last. A page being turned away
+    /// is still on screen, so the one before this is kept too.
+    @ObservationIgnored private var interlinearPages: [InterlinearPage] = []
+    @ObservationIgnored private var interlinearPreparation: Task<Void, Never>?
+
+    /// `chapter` laid out for the page the view has: the one made for it already, or a new
+    /// one, whose verses are then measured in the background, from the verse the reader is
+    /// at. The rows on screen do not wait for that and measure their own.
+    func interlinearPage(of chapter: InterlinearChapter, availableWidth: CGFloat,
+                         textScale: CGFloat, displayScale: CGFloat) -> InterlinearPage {
+        let key = InterlinearPage.Key(
+            chapter: chapter.name,
+            metrics: InterlinearMetrics(style: textStyle, script: chapter.script,
+                                        availableWidth: availableWidth, textScale: textScale,
+                                        displayScale: displayScale),
+            showsParsing: showsInterlinearParsing,
+            showsRedLetters: showsInterlinearRedLetters
+        )
+        if let page = interlinearPages.last(where: { $0.key == key }) { return page }
+        let page = InterlinearPage(chapter, key: key)
+        interlinearPages = interlinearPages.suffix(1) + [page]
+        interlinearPreparation?.cancel()
+        let verse = verseLanding?.verse ?? currentShownVerse
+        interlinearPreparation = Task.detached(priority: .userInitiated) {
+            page.prepare(from: verse)
+        }
+        return page
+    }
+
     /// What the reader's rows are. `ChapterTextView` keys its lazy stack on it.
     enum RowLayout: Hashable {
         /// Flowing paragraphs, keyed by their first verse.

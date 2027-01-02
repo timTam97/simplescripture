@@ -604,7 +604,8 @@ enum ChapterTextRenderer {
     /// flash went from blue to a dark grey box within 150 ms of the sheet
     /// starting up, for most of its 450 ms (MEASURED, iOS 27.2, dark mode,
     /// frame by frame from a screen recording). `.blue` is not the tint.
-    static let strongsFlashColour = Color.blue.opacity(0.35)
+    static let strongsFlashColour = Color(uiColor: strongsFlashUIColour)
+    static let strongsFlashUIColour = UIColor.systemBlue.withAlphaComponent(0.35)
 
     /// A heading's text — `<p><b>` in the HTML.
     ///
@@ -680,16 +681,19 @@ enum ChapterTextRenderer {
     }
 }
 
+extension UIColor {
+    /// See `Color.wordOfChrist`.
+    static let wordOfChrist = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1.00, green: 0.44, blue: 0.44, alpha: 1)
+            : UIColor(red: 0.82, green: 0.19, blue: 0.19, alpha: 1)
+    }
+}
+
 extension Color {
     /// `span.WordOfChrist { color: #D03030 }`, with the dark-mode override the
     /// shell carried (`@media (prefers-color-scheme: dark) { #FF7070 }`).
-    static let wordOfChrist = Color(
-        uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 1.00, green: 0.44, blue: 0.44, alpha: 1)
-                : UIColor(red: 0.82, green: 0.19, blue: 0.19, alpha: 1)
-        }
-    )
+    static let wordOfChrist = Color(uiColor: .wordOfChrist)
 
     /// Parse the `rgba(r,g,b,a)` string the bookmark store produces
     /// (`PSBookmarkFolder.rgbString(fromHexString:)`).
@@ -724,6 +728,7 @@ struct ChapterTextView: View {
     /// How much the system's text size enlarges the chapter's text, times 100: a
     /// scaled value is rounded to a pixel, too coarse for a value near 1.
     @ScaledMetric private var textScalePercent: CGFloat = 100
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         @Bindable var pane = pane
@@ -735,15 +740,12 @@ struct ChapterTextView: View {
         // for the length of the slide, and a row that read them from the pane
         // would show the new chapter's Hebrew under the old chapter's verse.
         let interlinear = pane.interlinear
-        let showsParsing = pane.showsInterlinearParsing
-        let showsRedLetters = pane.showsInterlinearRedLetters
 
         GeometryReader { proxy in
-            let interlinearMetrics = interlinear.map {
-                InterlinearMetrics(
-                    style: pane.textStyle, script: $0.script,
-                    availableWidth: proxy.size.width - 2 * horizontalPadding,
-                    textScale: textScalePercent / 100
+            let page = interlinear.map {
+                pane.interlinearPage(
+                    of: $0, availableWidth: proxy.size.width - 2 * horizontalPadding,
+                    textScale: textScalePercent / 100, displayScale: displayScale
                 )
             }
             ScrollView(.vertical) {
@@ -753,12 +755,10 @@ struct ChapterTextView: View {
                     } else if pane.rowLayout != .paragraphs {
                         ForEach(pane.document.verses) { verse in
                             VerseRow(verse: verse, pane: pane, style: pane.textStyle,
-                                     interlinear: interlinearMetrics,
-                                     words: interlinear?.words[verse.number],
+                                     interlinear: page?.key.metrics,
+                                     words: page?.verses[verse.number],
                                      titleWords: verse.number == 1
-                                         ? interlinear?.words[0] : nil,
-                                     showsParsing: showsParsing,
-                                     showsRedLetters: showsRedLetters)
+                                         ? page?.verses[0] : nil)
                                 .id(verse.number)
                                 .tracksTopmostVerse(verse.number, pane: pane,
                                                     surface: surface)
@@ -1750,10 +1750,8 @@ private struct VerseRow: View {
     /// The verse's original words, and those of a Psalm's title, which stand in
     /// its first verse's row. Handed in and not read from the pane: see
     /// `ChapterTextView.body`.
-    let words: [InterlinearWord]?
-    let titleWords: [InterlinearWord]?
-    let showsParsing: Bool
-    let showsRedLetters: Bool
+    let words: InterlinearVerseLayout?
+    let titleWords: InterlinearVerseLayout?
 
     var body: some View {
         let titleHeading = verse.headings.lastIndex(where: \.isCanonical)
@@ -1793,11 +1791,9 @@ private struct VerseRow: View {
 
     /// The Hebrew or Greek of a verse, with the space above and under it.
     @ViewBuilder
-    private func original(_ words: [InterlinearWord]?) -> some View {
+    private func original(_ words: InterlinearVerseLayout?) -> some View {
         if let interlinear, let words {
-            InterlinearWordsView(words: words, metrics: interlinear,
-                                 showsParsing: showsParsing,
-                                 showsRedLetters: showsRedLetters, pane: pane)
+            InterlinearWordsView(layout: words, pane: pane)
                 .padding(.top, interlinear.gapAboveWords)
                 .padding(.bottom, interlinear.gapAfterVerse)
         }
