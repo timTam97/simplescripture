@@ -2669,13 +2669,17 @@ final class PSChapterDocumentParityTests: XCTestCase {
                 taggedIn: tagged, in: shown)
         }
         /// Every text of `document` as drawn, a verse's headings ahead of it.
-        func texts(_ document: ChapterDocument,
-                   flashing flash: Int? = nil) -> [AttributedString] {
+        func texts(_ document: ChapterDocument) -> [AttributedString] {
             document.verses.flatMap { verse in
-                verse.headings.map {
-                    ChapterTextRenderer.text(for: $0, style: style, flashing: flash)
-                } + [ChapterTextRenderer.text(for: verse, style: style, flashing: flash)]
+                verse.headings.map { ChapterTextRenderer.text(for: $0, style: style) }
+                    + [ChapterTextRenderer.text(for: verse, style: style)]
             }
+        }
+        /// The pieces of `text` the flash on the word `id` is drawn over or under.
+        func flashed(_ id: Int, in text: AttributedString, isPainted: Bool) -> [String] {
+            let units = Array(String(text.characters).utf16)
+            return StrongsWordFlash.pieces(of: id, in: text, isPainted: isPainted)
+                .map { String(decoding: units[$0], as: UTF16.self) }
         }
         /// Every word link of `document`, a verse's headings ahead of it.
         func words(_ document: ChapterDocument) -> [StrongsWordLink] {
@@ -2730,16 +2734,23 @@ final class PSChapterDocumentParityTests: XCTestCase {
                 }
             }
 
-            // The flash lands on its own word, every piece of it, and on no other.
+            // The flash lands on its own word, every piece of it, and on no other. Under
+            // the text, where nothing is painted behind it.
             let id = try XCTUnwrap(ids.dropFirst(ids.count / 2).first)
-            for text in texts(invisible, flashing: id) {
-                for run in text.runs {
-                    let isFlashed = run.backgroundColor == ChapterTextRenderer.strongsFlashColour
-                    let url = run.link
-                    XCTAssertEqual(isFlashed, url.flatMap(InlineLink.strongsWordID(of:)) == id,
-                                   "\(ref): \(String(text[run.range].characters))")
+            for text in drawnInvisible {
+                let linked = text.runs.filter {
+                    $0.link.flatMap(InlineLink.strongsWordID(of:)) == id
                 }
+                XCTAssertEqual(flashed(id, in: text, isPainted: false),
+                               linked.map { String(text[$0.range].characters) }, ref)
+                XCTAssertEqual(flashed(id, in: text, isPainted: true), [], ref)
             }
+            // Only the row that has the word is asked to draw it.
+            let holding = invisible.verses.filter {
+                StrongsWordLink.ids(in: $0.strongsWords)?.contains(id) == true
+            }
+            XCTAssertEqual(holding.count, 1, ref)
+            XCTAssertTrue(holding.first?.strongsWords.contains { $0.id == id } == true, ref)
         }
 
         // A link's URL carries its word, and still means the numbers alone.
@@ -2750,41 +2761,52 @@ final class PSChapterDocumentParityTests: XCTestCase {
         XCTAssertNil(InlineLink.strongsWordID(of: try XCTUnwrap(
             InlineLink.strongs(type: "Hebrew", value: "0430").url)))
 
-        // Over a bookmark colour and a search jacket, the flash still shows,
-        // with the body colour for the black they draw; Christ's words stay red.
+        // A bookmark's colour and a search's jacket would hide it, so there it goes over
+        // the text.
         let genesis = try chapter("Genesis 1", underlined: false)
-        var bookmarked = try XCTUnwrap(genesis.verses.first { $0.number == 1 })
-        bookmarked.highlightColour = "rgba(255,0,0,0.5)"
+        var verse = try XCTUnwrap(genesis.verses.first { $0.number == 1 })
+        func id(of word: String, in text: AttributedString) throws -> Int {
+            let range = try XCTUnwrap(text.range(of: word), word)
+            return try XCTUnwrap(text[range].link.flatMap(InlineLink.strongsWordID(of:)), word)
+        }
         var searched = style
         searched.highlightTerms = ["God"]
-        func flashed(_ word: String, in verse: ChapterVerse,
-                     style: ChapterTextRenderer.Style,
-                     line: UInt = #line) throws -> AttributedString {
-            let plain = ChapterTextRenderer.text(for: verse, style: style)
-            let range = try XCTUnwrap(plain.range(of: word), word, line: line)
-            let id = try XCTUnwrap(plain[range].link.flatMap(InlineLink.strongsWordID(of:)),
-                                   word, line: line)
-            let drawn = ChapterTextRenderer.text(for: verse, style: style, flashing: id)
-            return AttributedString(drawn[try XCTUnwrap(drawn.range(of: word), line: line)])
+        let jacketed = ChapterTextRenderer.text(for: verse, style: searched)
+        verse.highlightColour = "rgba(255,0,0,0.5)"
+        let bookmarked = ChapterTextRenderer.text(for: verse, style: style)
+        for (word, text, isPainted) in [
+            ("God", jacketed, true), ("created", jacketed, false),
+            ("God", bookmarked, true), ("created", bookmarked, true),
+        ] {
+            let id = try id(of: word, in: text)
+            XCTAssertEqual(flashed(id, in: text, isPainted: isPainted), [word])
+            XCTAssertEqual(flashed(id, in: text, isPainted: !isPainted), [], word)
         }
-        for word in ["God", "created"] {
-            let drawn = try flashed(word, in: bookmarked, style: searched)
-            for run in drawn.runs {
-                XCTAssertEqual(run.backgroundColor, ChapterTextRenderer.strongsFlashColour,
-                               "\(word): the bookmark colour or the jacket hid the flash")
-                XCTAssertEqual(run.foregroundColor, .primary, word)
+    }
+
+    /// No verse of the Bible has a hard line break in it. A `Text.Layout` counts
+    /// characters from the start of the text, and begins again after one (MEASURED, iOS
+    /// 27.3), so a tap under it would open another word and the title would name another
+    /// verse (`VerseTrackingTextRenderer`, `TextGlyphStore`).
+    ///
+    /// Twelve chapters of the commentary have one. Its words are not linked and its
+    /// records do not flow, so nothing there counts characters.
+    func testNoVerseHasAHardLineBreak() throws {
+        var read = 0
+        for book in try resolver().books {
+            for chapter in Self.isExhaustive ? Array(1...book.chapterCount) : [1] {
+                let ref = "\(book.name) \(chapter)"
+                let document = try XCTUnwrap(PSContentReader.shared.chapterDocument(
+                    module: "KJV", ref: ref, kind: .bible,
+                    options: .allOn, applyBookmarkHighlights: false
+                ), ref)
+                read += 1
+                for run in document.verses.flatMap({ $0.headings.flatMap(\.runs) + $0.runs }) {
+                    XCTAssertFalse(run.text.contains(where: \.isNewline), ref)
+                }
             }
         }
-        let unflashed = ChapterTextRenderer.text(for: bookmarked, style: searched)
-        let heaven = try XCTUnwrap(unflashed.range(of: "heaven"))
-        XCTAssertNotEqual(unflashed[heaven].backgroundColor,
-                          ChapterTextRenderer.strongsFlashColour)
-        let john = try XCTUnwrap(try chapter("John 3", underlined: false)
-            .verses.first { $0.number == 16 })
-        for run in try flashed("loved", in: john, style: style).runs {
-            XCTAssertEqual(run.backgroundColor, ChapterTextRenderer.strongsFlashColour)
-            XCTAssertEqual(run.foregroundColor, .wordOfChrist)
-        }
+        XCTAssertEqual(read, Self.isExhaustive ? 1_189 : 66)
     }
 
     // MARK: - The words of a text selection

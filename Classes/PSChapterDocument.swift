@@ -262,6 +262,12 @@ struct StrongsWordLink: Equatable, Hashable {
     /// the reader flash that one. Set by `annotatingStrongs`, counting from 0
     /// over the chapter; both halves of a word a marker splits share it.
     var id = 0
+
+    /// The ids of `words`, which are in order, from the first to the last.
+    static func ids(in words: [StrongsWordLink]) -> ClosedRange<Int>? {
+        guard let first = words.first, let last = words.last else { return nil }
+        return first.id...max(first.id, last.id)
+    }
 }
 
 /// One verse row: the unit the `LazyVStack` renders and scrolls to.

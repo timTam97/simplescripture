@@ -4804,7 +4804,7 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(store.verse(at: 100, fallback: 1), 3)
     }
 
-    /// Renders ten one-line verses through the reader's own text renderer and asks
+    /// Renders ten verses, each as wide as a line, through the reader's own text renderer and asks
     /// the store for the verse at the middle of each line.
     ///
     /// The test above hands the store text-view coordinates directly; this pins
@@ -4815,18 +4815,18 @@ final class AppStateStoresTests: XCTestCase {
     /// never reached its second half.
     @MainActor
     func testVerseTrackingRendererRecordsFragmentsInTextViewCoordinates() throws {
-        var text = Text("")
+        var text = ""
+        var verses: [VerseStart] = []
         for verse in 1...10 {
-            let piece = Text(verbatim: verse == 10 ? "Verse \(verse)" : "Verse \(verse)\n")
-                .customAttribute(VerseTextAttribute(verse: verse))
-            text = Text("\(text)\(piece)")
+            verses.append(VerseStart(verse: verse, offset: text.utf16.count))
+            text += "Verse\u{A0}\(verse)" + (verse == 10 ? "" : " ")
         }
         let store = VerseLayoutStore()
         let renderer = ImageRenderer(
-            content: text
+            content: Text(verbatim: text)
                 .font(.system(size: 20))
-                .textRenderer(VerseTrackingTextRenderer(layoutStore: store))
-                .frame(width: 300, alignment: .leading)
+                .textRenderer(VerseTrackingTextRenderer(layoutStore: store, verses: verses))
+                .frame(width: 100, alignment: .leading)
         )
         renderer.scale = 1
         let height = try XCTUnwrap(renderer.uiImage).size.height
@@ -4843,7 +4843,7 @@ final class AppStateStoresTests: XCTestCase {
     /// every change of verse the tracker reports: 1 to 12, each once, in order.
     ///
     /// The text is built the way `ParagraphRow` builds it — superscript label, body,
-    /// verse attribute, the reader's line spacing — because the label is what made
+    /// the reader's line spacing — because the label is what made
     /// the tracker step backwards. A label's own bounds start about 2 pt above the
     /// body text's, so with each fragment at its run's height the gap above a line
     /// holding the tail of verse N-1 and the start of verse N read N, and the line
@@ -4855,10 +4855,12 @@ final class AppStateStoresTests: XCTestCase {
         let style = ChapterTextRenderer.Style(
             fontName: "Georgia", fontSize: 20, lineSpacingMultiple: 1.4
         )
-        var text = Text("")
+        var text = AttributedString()
+        var verses: [VerseStart] = []
         for verse in 1...12 {
-            var attributed = ChapterTextRenderer.verseLabel(verse, style: style)
-            attributed += ChapterTextRenderer.attributed(
+            verses.append(VerseStart(verse: verse, offset: text.utf16.count))
+            text += ChapterTextRenderer.verseLabel(verse, style: style)
+            text += ChapterTextRenderer.attributed(
                 runs: [
                     InlineRun(
                         text: "In the beginning God created the heaven and the earth "
@@ -4867,15 +4869,12 @@ final class AppStateStoresTests: XCTestCase {
                 ],
                 style: style
             )
-            let piece = Text(attributed)
-                .customAttribute(VerseTextAttribute(verse: verse))
-            text = Text("\(text)\(piece)")
         }
         let store = VerseLayoutStore()
         let renderer = ImageRenderer(
-            content: text
+            content: Text(text)
                 .lineSpacing(style.fontSize * (style.lineSpacingMultiple - 1))
-                .textRenderer(VerseTrackingTextRenderer(layoutStore: store))
+                .textRenderer(VerseTrackingTextRenderer(layoutStore: store, verses: verses))
                 .frame(width: 360, alignment: .leading)
         )
         renderer.scale = 1
@@ -4935,18 +4934,18 @@ final class AppStateStoresTests: XCTestCase {
         let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
         let scale: CGFloat = 2
         func text(lines: Int) -> Text {
-            (1...lines).reduce(Text(verbatim: "")) { text, line in
-                let piece = Text(verbatim: "MMMM" + (line == lines ? "" : "\n"))
-                    .customAttribute(VerseTextAttribute(verse: line))
-                return Text("\(text)\(piece)")
-            }
+            Text(verbatim: Array(repeating: "MMMM", count: lines).joined(separator: " "))
         }
+        // Room for one word, so that each takes a line.
+        let width = ("MMMMMM" as NSString).size(withAttributes: [.font: font]).width
+            .rounded(.up)
         /// The ink in each line's part of the picture.
         func ink(_ renderer: some TextRenderer, lines: Int) throws -> [Int] {
             let image = ImageRenderer(content: text(lines: lines)
                 .font(.custom(font.fontName, fixedSize: font.pointSize))
                 .foregroundStyle(.black)
                 .textRenderer(renderer)
+                .frame(width: width, alignment: .leading)
                 // Something is always drawn: a picture of nothing came back as the
                 // picture before it.
                 .background(.white))
@@ -4954,10 +4953,10 @@ final class AppStateStoresTests: XCTestCase {
             let picture = try XCTUnwrap(image.cgImage)
             // Nor is one drawn whole that is taller than a renderer's drawing can be.
             XCTAssertLessThan(picture.height, 8192)
-            let width = picture.width, grey = greyPixels(of: picture)
+            let across = picture.width, grey = greyPixels(of: picture)
             return (0..<lines).map { line in
                 let rows = (picture.height * line / lines)..<(picture.height * (line + 1) / lines)
-                return grey[(rows.lowerBound * width)..<(rows.upperBound * width)]
+                return grey[(rows.lowerBound * across)..<(rows.upperBound * across)]
                     .count { $0 < 128 }
             }
         }
@@ -4965,7 +4964,9 @@ final class AppStateStoresTests: XCTestCase {
         let limit = Int(TextDrawingBand.tallestWhole / scale / lineHeight)
         for lines in [limit - 1, limit, limit + 1, limit + 2] {
             let store = VerseLayoutStore()
-            let row = try ink(VerseTrackingTextRenderer(layoutStore: store), lines: lines)
+            let verses = (0..<lines).map { VerseStart(verse: $0 + 1, offset: $0 * 5) }
+            let row = try ink(VerseTrackingTextRenderer(layoutStore: store, verses: verses),
+                              lines: lines)
             let band = try ink(TextBandRenderer(band: 0..<CGFloat.infinity), lines: lines)
             let fits = lines <= limit
             XCTAssertTrue(row.allSatisfy { fits ? $0 > 0 : $0 == 0 }, "\(lines) lines, by the row")
@@ -8405,7 +8406,7 @@ final class AppStateStoresTests: XCTestCase {
         func render(columns: CGFloat) throws -> (store: TextGlyphStore, height: CGFloat) {
             let store = TextGlyphStore()
             let renderer = ImageRenderer(
-                content: ChapterTextRenderer.wordTapText(text, linksWords: true)
+                content: Text(text)
                     .textRenderer(VerseTrackingTextRenderer(layoutStore: nil, glyphStore: store))
                     .frame(width: columns * cell, alignment: .leading)
             )
@@ -8414,7 +8415,7 @@ final class AppStateStoresTests: XCTestCase {
 
         let wide = try render(columns: 18)
         func hit(_ column: CGFloat) -> WordTapTarget? {
-            wide.store.target(at: CGPoint(x: column * cell, y: wide.height / 2))
+            wide.store.target(at: CGPoint(x: column * cell, y: wide.height / 2), in: text)
         }
         XCTAssertEqual(hit(3.25), .word(god))
         XCTAssertEqual(hit(3.75), .word(made))
@@ -8429,9 +8430,10 @@ final class AppStateStoresTests: XCTestCase {
         // the second line must not give the blank end of the first a target.
         let wrapped = try render(columns: 9.5)
         XCTAssertGreaterThan(wrapped.height, wide.height * 1.5)
-        XCTAssertNil(wrapped.store.target(at: CGPoint(x: 8.25 * cell, y: wrapped.height / 4)))
-        XCTAssertEqual(wrapped.store.target(at: CGPoint(x: 3.75 * cell,
-                                                        y: wrapped.height * 0.75)), .word(so))
+        XCTAssertNil(wrapped.store.target(at: CGPoint(x: 8.25 * cell, y: wrapped.height / 4),
+                                          in: text))
+        XCTAssertEqual(wrapped.store.target(at: CGPoint(x: 3.75 * cell, y: wrapped.height * 0.75),
+                                            in: text), .word(so))
     }
 
     /// "God it" wraps above "beginning". At the same x, a tap on either
@@ -8461,7 +8463,7 @@ final class AppStateStoresTests: XCTestCase {
         let cell = ("M" as NSString).size(withAttributes: [.font: font]).width
         let glyphs = TextGlyphStore()
         let bounds = OSAllocatedUnfairLock(initialState: [CGRect]())
-        let image = ImageRenderer(content: ChapterTextRenderer.wordTapText(text, linksWords: true)
+        let image = ImageRenderer(content: Text(text)
             .lineSpacing(8)
             .textRenderer(MeasuringRenderer(
                 reader: VerseTrackingTextRenderer(layoutStore: nil, glyphStore: glyphs),
@@ -8478,7 +8480,7 @@ final class AppStateStoresTests: XCTestCase {
         let lower = try XCTUnwrap(lines.last).offsetBy(dx: 0, dy: -firstLine.minY)
         let middle = (upper.maxY + lower.minY) / 2
         func hit(_ column: CGFloat, _ y: CGFloat) -> WordTapTarget? {
-            glyphs.target(at: CGPoint(x: column * cell, y: y))
+            glyphs.target(at: CGPoint(x: column * cell, y: y), in: text)
         }
 
         XCTAssertEqual(hit(1.5, upper.midY), .word(god))
@@ -8498,7 +8500,8 @@ final class AppStateStoresTests: XCTestCase {
     func testFlowingParagraphKeepsWordGapTargetsAndVersePositions() throws {
         let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
         let cell = ("M" as NSString).size(withAttributes: [.font: font]).width
-        var paragraph = Text(verbatim: "")
+        var paragraph = AttributedString()
+        var starts: [VerseStart] = []
         var expected: [(verse: Int, god: URL, made: URL)] = []
         for verse in 7...8 {
             let god = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H0430"], id: 2 * verse))
@@ -8508,26 +8511,67 @@ final class AppStateStoresTests: XCTestCase {
                 let range = try XCTUnwrap(text.range(of: word))
                 text[range].link = url
             }
-            let piece = ChapterTextRenderer.wordTapText(text, linksWords: true)
-                .customAttribute(VerseTextAttribute(verse: verse))
-            paragraph = Text("\(paragraph)\(piece)")
+            starts.append(VerseStart(verse: verse, offset: paragraph.utf16.count))
+            paragraph += text
             expected.append((verse, god, made))
         }
         let glyphs = TextGlyphStore()
         let verses = VerseLayoutStore()
         let renderer = ImageRenderer(
-            content: paragraph
+            content: Text(paragraph)
                 .font(.custom(font.fontName, fixedSize: font.pointSize))
-                .textRenderer(VerseTrackingTextRenderer(layoutStore: verses, glyphStore: glyphs))
+                .textRenderer(VerseTrackingTextRenderer(layoutStore: verses, verses: starts,
+                                                        glyphStore: glyphs))
                 .frame(width: 9.5 * cell, alignment: .leading)
         )
         let height = try XCTUnwrap(renderer.uiImage).size.height
         for (row, expectedLine) in expected.enumerated() {
             let y = height * (CGFloat(row) + 0.5) / 2
             XCTAssertEqual(verses.verse(at: y, fallback: 0), expectedLine.verse)
-            XCTAssertEqual(glyphs.target(at: CGPoint(x: 3.25 * cell, y: y)), .word(expectedLine.god))
-            XCTAssertEqual(glyphs.target(at: CGPoint(x: 3.75 * cell, y: y)), .word(expectedLine.made))
+            XCTAssertEqual(glyphs.target(at: CGPoint(x: 3.25 * cell, y: y), in: paragraph),
+                           .word(expectedLine.god))
+            XCTAssertEqual(glyphs.target(at: CGPoint(x: 3.75 * cell, y: y), in: paragraph),
+                           .word(expectedLine.made))
         }
+    }
+
+    /// The flash is drawn where the word is, on both of its lines when it is a phrase that
+    /// wraps. A layout counts characters in UTF-16, so an accent and an emoji ahead of the
+    /// word must not move it.
+    @MainActor
+    func testTheFlashIsDrawnWhereTheWordWasLaidOut() throws {
+        let word = try XCTUnwrap(InlineLink.strongsWordURL(numbers: ["H0430"], id: 3))
+        var text = AttributedString("Cæsar e\u{301}😀 God loved the world")
+        let range = try XCTUnwrap(text.range(of: "God loved"))
+        text[range].link = word
+        let font = try XCTUnwrap(UIFont(name: "Menlo-Regular", size: 20))
+        text.font = .custom(font.fontName, fixedSize: font.pointSize)
+        let cell = ("M" as NSString).size(withAttributes: [.font: font]).width
+        let pieces = StrongsWordFlash.pieces(of: 3, in: text, isPainted: false)
+        XCTAssertEqual(pieces, [11..<20])
+        XCTAssertEqual(StrongsWordFlash.pieces(of: 4, in: text, isPainted: false), [])
+
+        func rects(columns: CGFloat) throws -> (rects: [CGRect], height: CGFloat) {
+            let glyphs = TextGlyphStore()
+            let renderer = ImageRenderer(
+                content: Text(text)
+                    .textRenderer(VerseTrackingTextRenderer(layoutStore: nil, glyphStore: glyphs))
+                    .frame(width: columns * cell, alignment: .leading)
+            )
+            let height = try XCTUnwrap(renderer.uiImage).size.height
+            return (glyphs.rects(of: pieces), height)
+        }
+        let whole = try rects(columns: 30)
+        XCTAssertEqual(whole.rects.count, 1)
+        XCTAssertEqual(try XCTUnwrap(whole.rects.first).width, 9 * cell, accuracy: 0.5)
+        // "loved" goes to a line of its own.
+        let wrapped = try rects(columns: 16)
+        XCTAssertGreaterThan(wrapped.height, whole.height * 1.5)
+        XCTAssertEqual(wrapped.rects.count, 2)
+        let second = try XCTUnwrap(wrapped.rects.last)
+        XCTAssertEqual(second.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(second.width, 5 * cell, accuracy: 0.5)
+        XCTAssertGreaterThan(second.minY, try XCTUnwrap(wrapped.rects.first).minY)
     }
 
     /// A tapped word is flashed for `strongsFlashDuration` and then let go; a
