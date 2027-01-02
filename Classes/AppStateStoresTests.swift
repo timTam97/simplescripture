@@ -9958,6 +9958,126 @@ final class AppStateStoresTests: XCTestCase {
         }
     }
 
+    // MARK: Chapters prepared ahead
+
+    /// Sets the display menu's keys for the length of `body`, and puts them back.
+    private func withDisplay(
+        _ values: [String: Bool], _ body: () async throws -> Void
+    ) async rethrows {
+        let standard = UserDefaults.standard
+        let keys = ["strongsPreference", "strongsUnderlinePreference", "strongsInvisiblePreference",
+                    "morphPreference", "footnotesPreference", "headingsPreference",
+                    "redLetterPreference", "vplPreference", "interlinearPreference"].map { "\($0)_KJV" }
+            + [Defaults.lastRef, Defaults.bibleVersePosition, Defaults.commentaryVersePosition,
+               "bibleScrollPosition", "commentaryScrollPosition"]
+        let saved = keys.map { standard.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { standard.set(value, forKey: key) } }
+        for (key, value) in values { standard.set(value, forKey: "\(key)_KJV") }
+        try await body()
+    }
+
+    /// A chapter shown from one prepared ahead is the chapter built on the spot, whatever
+    /// the display menu asks for: the same text, links, colours and original words.
+    @MainActor
+    func testAPreparedChapterIsTheChapterBuiltOnTheSpot() async throws {
+        let bookmarks = PSBookmarks.default()
+        let saved = bookmarks.children
+        defer { bookmarks.children = saved }
+        bookmarks.children = [PSBookmarkFolder(
+            name: "", dateAdded: nil, dateLastAccessed: nil, rgbHexString: "#FF0000",
+            children: [PSBookmark(name: "", dateAdded: nil, dateLastAccessed: nil,
+                                  bibleReference: "John 3:16")]
+        )]
+        let reader = PSContentReader.shared
+        for (strongs, display) in [
+            (["strongsPreference": false], StrongsDisplay.off),
+            (["strongsPreference": true, "strongsInvisiblePreference": false,
+              "strongsUnderlinePreference": false], .numbers),
+            (["strongsPreference": true, "strongsInvisiblePreference": false,
+              "strongsUnderlinePreference": true], .words),
+            (["strongsPreference": true, "strongsInvisiblePreference": true], .invisible),
+        ] {
+            for original in [true, false] {
+                let settings = strongs.merging([
+                    "interlinearPreference": original, "morphPreference": true,
+                    "headingsPreference": true, "footnotesPreference": true,
+                    "redLetterPreference": true,
+                ]) { $1 }
+                try await withDisplay(settings) {
+                    let workspace = ReadingWorkspaceModel()
+                    workspace.selectReference(bookName: "Romans", chapter: 1, verse: 1)
+                    workspace.selectReference(bookName: "John", chapter: 3, verse: 1)
+                    let shown = workspace.bible
+
+                    var options = reader.options(forModule: "KJV")
+                    options.morphs = !original
+                    let built = try XCTUnwrap(reader.chapterDocument(
+                        module: "KJV", ref: "John 3", kind: .bible, options: options
+                    ))
+                    XCTAssertEqual(built.verses.filter { $0.highlightColour != nil }.map(\.number), [16])
+                    var tagged = options
+                    tagged.strongs = true
+                    let expected = display.linksWords ? ChapterTextRenderer.annotatingStrongs(
+                        highlighting: [], linkingWords: true,
+                        underliningWords: display == .words,
+                        wordMaps: reader.wordMaps(module: "KJV", ref: "John 3"),
+                        taggedIn: try XCTUnwrap(reader.chapterDocument(
+                            module: "KJV", ref: "John 3", kind: .bible, options: tagged
+                        )),
+                        in: built
+                    ) : built
+                    XCTAssertEqual(shown.document, expected, "\(display), original \(original)")
+                    XCTAssertEqual(shown.interlinear != nil, original)
+                }
+            }
+        }
+    }
+
+    /// Once a chapter has been on the page for a moment the ones either side of it are
+    /// ready, and a page turn builds nothing. A setting changed since is not served what
+    /// was made for the old one.
+    @MainActor
+    func testTheChaptersEitherSideAreReadyForAPageTurn() async throws {
+        try await withDisplay([
+            "strongsPreference": true, "strongsInvisiblePreference": true,
+            "interlinearPreference": true, "morphPreference": true, "headingsPreference": false,
+        ]) {
+            let workspace = ReadingWorkspaceModel()
+            workspace.selectReference(bookName: "John", chapter: 3, verse: 1)
+            let pane = workspace.bible
+            func request(_ ref: String) -> PreparedChapter.Request {
+                PreparedChapter.Request(
+                    module: "KJV", ref: ref, mode: .bible,
+                    options: PSContentReader.shared.options(forModule: "KJV"),
+                    strongs: .current(forModule: "KJV"), showsOriginal: true
+                )
+            }
+            XCTAssertNotNil(pane.preparedChapters.ready(request("John 3")))
+            XCTAssertNil(pane.preparedChapters.ready(request("John 4")))
+            await pane.neighbourPreparation?.value
+            let next = try XCTUnwrap(pane.preparedChapters.ready(request("John 4")))
+            XCTAssertNotNil(pane.preparedChapters.ready(request("John 2")))
+            // Preparing is not showing.
+            XCTAssertEqual(UserDefaults.standard.string(forKey: Defaults.lastRef), "John 3")
+            XCTAssertEqual(pane.document, pane.preparedChapters.ready(request("John 3"))?.document)
+
+            workspace.nextChapter()
+            XCTAssertEqual(pane.document, next.document)
+            XCTAssertEqual(pane.interlinear, next.interlinear)
+
+            UserDefaults.standard.set(true, forKey: "headingsPreference_KJV")
+            XCTAssertNil(pane.preparedChapters.ready(request("John 3")))
+            workspace.previousChapter()
+            XCTAssertTrue(pane.document.verses.contains { !$0.headings.isEmpty },
+                          "The chapter was shown as it was prepared, without its title.")
+
+            // The last chapter has one neighbour.
+            workspace.selectReference(bookName: "Revelation", chapter: 22, verse: 1)
+            await pane.neighbourPreparation?.value
+            XCTAssertNotNil(pane.preparedChapters.ready(request("Revelation 21")))
+        }
+    }
+
     // MARK: Saving while the scroll view moves
 
     /// A report at `offset` with `verse` at the top, as a scroll makes them.

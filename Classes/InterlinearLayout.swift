@@ -401,11 +401,13 @@ final class InterlinearPage: Sendable {
     }
 
     /// Measures every verse from `verse` to the end of the chapter and then those before
-    /// it. For a background thread: a long chapter takes 30 ms on a Mac.
-    func prepare(from verse: Int) {
+    /// it, or the first `count` of them. For a background thread: a long chapter takes
+    /// 30 ms on a Mac.
+    func prepare(from verse: Int, count: Int = .max) {
         let fonts = InterlinearFonts(key.metrics)
         let numbers = verses.keys.sorted()
-        for number in numbers.filter({ $0 >= verse }) + numbers.filter({ $0 < verse }).reversed() {
+        let order = numbers.filter { $0 >= verse } + numbers.filter { $0 < verse }.reversed()
+        for number in order.prefix(count) {
             guard !Task.isCancelled else { return }
             _ = verses[number]?.measured(width: key.metrics.columnWidth, fonts: fonts)
         }

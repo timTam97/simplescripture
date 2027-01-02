@@ -255,32 +255,57 @@ final class ReaderPaneModel {
     /// makes them so in the KJV line.
     private(set) var showsInterlinearRedLetters = false
 
-    /// The last pages of original words laid out, newest last. A page being turned away
-    /// is still on screen, so the one before this is kept too.
+    /// Pages of original words laid out, least recently asked for first: the one showing,
+    /// one being turned away, and those of the chapters either side.
     @ObservationIgnored private var interlinearPages: [InterlinearPage] = []
+    @ObservationIgnored private weak var shownInterlinearPage: InterlinearPage?
     @ObservationIgnored private var interlinearPreparation: Task<Void, Never>?
+    /// The page the view last asked for a chapter on.
+    @ObservationIgnored private var interlinearShape:
+        (availableWidth: CGFloat, textScale: CGFloat, displayScale: CGFloat)?
 
     /// `chapter` laid out for the page the view has: the one made for it already, or a new
     /// one, whose verses are then measured in the background, from the verse the reader is
     /// at. The rows on screen do not wait for that and measure their own.
     func interlinearPage(of chapter: InterlinearChapter, availableWidth: CGFloat,
                          textScale: CGFloat, displayScale: CGFloat) -> InterlinearPage {
+        interlinearShape = (availableWidth, textScale, displayScale)
+        let page = interlinearPage(of: chapter, shape: (availableWidth, textScale, displayScale))
+        if page !== shownInterlinearPage {
+            shownInterlinearPage = page
+            interlinearPreparation?.cancel()
+            let verse = verseLanding?.verse ?? currentShownVerse
+            interlinearPreparation = Task.detached(priority: .userInitiated) {
+                page.prepare(from: verse)
+            }
+        }
+        return page
+    }
+
+    /// Lays out the top of a chapter the reader may turn to.
+    private func prepareInterlinearPage(of chapter: InterlinearChapter) {
+        guard let interlinearShape else { return }
+        let page = interlinearPage(of: chapter, shape: interlinearShape)
+        Task.detached(priority: .utility) { page.prepare(from: 1, count: 12) }
+    }
+
+    private func interlinearPage(
+        of chapter: InterlinearChapter,
+        shape: (availableWidth: CGFloat, textScale: CGFloat, displayScale: CGFloat)
+    ) -> InterlinearPage {
         let key = InterlinearPage.Key(
             chapter: chapter.name,
             metrics: InterlinearMetrics(style: textStyle, script: chapter.script,
-                                        availableWidth: availableWidth, textScale: textScale,
-                                        displayScale: displayScale),
+                                        availableWidth: shape.availableWidth,
+                                        textScale: shape.textScale,
+                                        displayScale: shape.displayScale),
             showsParsing: showsInterlinearParsing,
             showsRedLetters: showsInterlinearRedLetters
         )
-        if let page = interlinearPages.last(where: { $0.key == key }) { return page }
-        let page = InterlinearPage(chapter, key: key)
-        interlinearPages = interlinearPages.suffix(1) + [page]
-        interlinearPreparation?.cancel()
-        let verse = verseLanding?.verse ?? currentShownVerse
-        interlinearPreparation = Task.detached(priority: .userInitiated) {
-            page.prepare(from: verse)
-        }
+        let page = interlinearPages.first { $0.key == key } ?? InterlinearPage(chapter, key: key)
+        interlinearPages.removeAll { $0 === page }
+        interlinearPages.append(page)
+        if interlinearPages.count > 4 { interlinearPages.removeFirst() }
         return page
     }
 
@@ -355,9 +380,8 @@ final class ReaderPaneModel {
     /// nothing here, and one with nothing on it is returned as it is. With
     /// both, the word maps and the tagged copy are read once.
     private func annotatingStrongs(_ document: ChapterDocument) -> ChapterDocument {
-        let display = moduleName.map { StrongsDisplay.current(forModule: $0) }
-        let linkingWords = display?.linksWords ?? false
-        guard !searchHighlightStrongs.isEmpty || linkingWords else {
+        guard let request = rendered else { return document }
+        guard !searchHighlightStrongs.isEmpty || request.strongs.linksWords else {
             let isAnnotated = document.verses.contains {
                 !$0.strongsMarks.isEmpty || !$0.strongsWords.isEmpty
                     || $0.headings.contains {
@@ -370,39 +394,8 @@ final class ReaderPaneModel {
                 wordMaps: [:], taggedIn: document, in: document
             )
         }
-        guard let ref = renderedRef, let module = moduleName,
-              !document.verses.isEmpty else { return document }
-        let reader = PSContentReader.shared
-        let wordMaps = reader.wordMaps(module: module, ref: ref)
-        // A word is found by the chapter's own Strong's markers, so the chapter
-        // is read with the numbers on: `document` itself when it has them, and
-        // otherwise the same chapter built again with them — always, in
-        // Underlined Words mode. Not for a chapter with no word maps (a
-        // commentary's), which has nothing to annotate.
-        let tagged: ChapterDocument
-        if wordMaps.isEmpty
-            || document.verses.contains(where: \.carriesStrongsMarkers) {
-            tagged = document
-        } else {
-            var options = reader.options(forModule: module)
-            options.strongs = true
-            guard let built = reader.chapterDocument(
-                module: module,
-                ref: ref,
-                kind: mode == .bible ? .bible : .commentary,
-                options: options,
-                applyBookmarkHighlights: false
-            ) else { return document }
-            tagged = built
-        }
-        return ChapterTextRenderer.annotatingStrongs(
-            highlighting: Set(searchHighlightStrongs),
-            linkingWords: linkingWords,
-            underliningWords: display != .invisible,
-            wordMaps: wordMaps,
-            taggedIn: tagged,
-            in: document
-        )
+        return PreparedChapter.annotating(document, for: request,
+                                          highlighting: searchHighlightStrongs)
     }
 
     /// A chapter this pane should render the next time it appears, with the
@@ -576,6 +569,11 @@ final class ReaderPaneModel {
     /// The chapter `document` holds, which is how a report is told from one
     /// about the chapter before it.
     @ObservationIgnored private var renderedRef: String?
+    /// What the chapter showing was asked for with. Nil before the first.
+    @ObservationIgnored private var rendered: PreparedChapter.Request?
+    @ObservationIgnored let preparedChapters = PreparedChapters()
+    /// Internal so a test can await it.
+    @ObservationIgnored private(set) var neighbourPreparation: Task<Void, Never>?
     /// The verse the position keys pair with an offset restore, used for what
     /// `scrollOffsetChanged` persists until the view reports the topmost verse
     /// itself.
@@ -672,6 +670,7 @@ final class ReaderPaneModel {
             renderedRef = ref
         }
         guard let ref else {
+            rendered = nil
             interlinear = nil
             document = ChapterDocument()
             return
@@ -720,35 +719,83 @@ final class ReaderPaneModel {
         versePerLine = UserDefaults.standard.psBool(
             Defaults.vplPreference, forModule: module
         )
-        interlinear = UserDefaults.standard.psBool(
-            Defaults.interlinearPreference, forModule: module
-        ) ? PSInterlinearStore.shared?.chapter(module: module, ref: ref) : nil
+        let request = PreparedChapter.Request(
+            module: module,
+            ref: PSModuleController.createRefString(ref),
+            mode: mode,
+            options: PSContentReader.shared.options(forModule: module),
+            strongs: StrongsDisplay.current(forModule: module),
+            showsOriginal: UserDefaults.standard.psBool(
+                Defaults.interlinearPreference, forModule: module
+            )
+        )
+        rendered = request
+        let chapter = preparedChapters.chapter(request)
+        interlinear = chapter.interlinear
         showsInterlinearParsing = UserDefaults.standard.psBool(
             Defaults.morphPreference, forModule: module
         )
-        // With the original words shown, the Morph row puts each word's parsing
-        // under it, and the KJV line is drawn without its own tags: they are the
-        // same parsings again, in the middle of the sentence.
-        var options = PSContentReader.shared.options(forModule: module)
-        if interlinear != nil { options.morphs = false }
-        showsInterlinearRedLetters = options.redLetter
+        showsInterlinearRedLetters = request.options.redLetter
         // Re-resolve font/size, but carry the search highlight across — rebuilding
         // the style from defaults alone would silently drop it.
         var style = ChapterTextRenderer.Style.current()
         style.highlightTerms = searchHighlightTerms
         textStyle = style
-        // And the Strong's marks and word links, made again for the runs this
-        // render built: a display toggle (the numbers shown, say) moves every
-        // word's place.
-        document = annotatingStrongs(
-            PSContentReader.shared.chapterDocument(
-                module: module,
-                ref: ref,
-                kind: mode == .bible ? .bible : .commentary,
-                options: options
-            ) ?? ChapterDocument()
+        // What is the reader's and not the chapter's goes on here: the bookmarks' colours,
+        // and a search result's marks, made again for the runs of this chapter: a display
+        // toggle (the numbers shown, say) moves every word's place.
+        var shown = chapter.document
+        let colours = PSContentReader.shared.highlightColours(
+            ref: ref, kind: mode == .bible ? .bible : .commentary
         )
+        if !colours.isEmpty {
+            for index in shown.verses.indices {
+                shown.verses[index].highlightColour = colours[String(shown.verses[index].number)]
+            }
+        }
+        document = searchHighlightStrongs.isEmpty ? shown : annotatingStrongs(shown)
         apply(restore)
+    }
+
+    /// How long a chapter has been showing when the ones either side of it are prepared:
+    /// past the slide that brought it, and past a reader turning several pages on end.
+    static let neighbourDelay: Duration = .milliseconds(600)
+
+    /// Prepares the next chapter and the one before in the background, the way the reader
+    /// last turned first, so that a page turn has nothing to build.
+    ///
+    /// Nothing is drawn, and nothing is saved: this is not `render`.
+    func prepareNeighbours() {
+        neighbourPreparation?.cancel()
+        guard let rendered, let resolver = PSBookOSISResolver.shared,
+              let (book, chapter) = resolver.resolve(ref: rendered.ref) else { return }
+        let next = resolver.nextChapter(book: book, chapter: chapter)
+        let previous = resolver.previousChapter(book: book, chapter: chapter)
+        let forward = pageTurn.count == 0 || pageTurn.forward
+        let requests = (forward ? [next, previous] : [previous, next]).compactMap { $0 }.map {
+            PreparedChapter.Request(
+                module: rendered.module,
+                ref: PSModuleController.createRefString(resolver.displayRef($0)),
+                mode: rendered.mode, options: rendered.options, strongs: rendered.strongs,
+                showsOriginal: rendered.showsOriginal
+            )
+        }
+        neighbourPreparation = Task { [weak self] in
+            try? await Task.sleep(for: Self.neighbourDelay)
+            for request in requests {
+                guard !Task.isCancelled, let self else { return }
+                let ready = self.preparedChapters.ready(request)
+                let chapter = if let ready { ready } else {
+                    await Task.detached(priority: .utility) { PreparedChapter(request) }.value
+                }
+                guard !Task.isCancelled else { return }
+                self.preparedChapters.keep(chapter, for: request)
+                // Ready or not: the text size may have changed since.
+                if let interlinear = chapter.interlinear {
+                    self.prepareInterlinearPage(of: interlinear)
+                }
+            }
+        }
     }
 
     /// Move the scroll view, by identity or by offset.
@@ -2720,6 +2767,7 @@ final class ReadingWorkspaceModel {
         }
 
         updateChapterButtonState()
+        activePane.prepareNeighbours()
     }
 
     /// The three-way next/previous enablement. Both panes get the same state,

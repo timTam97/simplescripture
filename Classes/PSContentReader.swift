@@ -291,8 +291,8 @@ final class PSContentReader: NSObject {
 
     /// The bookmark colours of a chapter's verses, looked up once for the chapter
     /// and for a Bible only (the emitters ask for no other kind).
-    private func highlightColours(ref: String,
-                                  kind: PSChapterAssembler.ModuleKind) -> [String: String] {
+    func highlightColours(ref: String,
+                          kind: PSChapterAssembler.ModuleKind) -> [String: String] {
         guard kind == .bible else { return [:] }
         assert(Thread.isMainThread, "the tree of bookmarks has no lock")
         return PSBookmarks.default().highlightRGBColourStrings(

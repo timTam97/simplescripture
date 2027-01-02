@@ -67,7 +67,7 @@ enum PSChapterExpander {
     /// The render axes that gate a token: the subset of the user-facing toggles
     /// that affects the token stream. Options that act on source text have no
     /// token to gate — see `PSContentReader.options(forModule:)`.
-    struct Options {
+    struct Options: Hashable, Sendable {
         var strongs = true
         var morphs = true
         var footnotes = true
