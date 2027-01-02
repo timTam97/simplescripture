@@ -8,6 +8,7 @@
 //  change — fix the code, never recapture.
 //
 
+import os
 import XCTest
 import SQLite3
 @testable import SimpleScripture
@@ -291,6 +292,224 @@ final class PSContentStoreTests: XCTestCase {
         XCTAssertNil(store.plainText(module: "KJV", osisRef: "Nonexistent 1:1"))
         XCTAssertNil(store.plainText(module: "Robinson", osisRef: "Genesis 1:1"),
                      "a lexicon has no verses_plain rows")
+    }
+
+    // MARK: - Chunks
+
+    /// Runs `sql` over the bundled store and hands each row to `row`.
+    private static func query(_ sql: String,
+                              _ row: (OpaquePointer) throws -> Void) throws {
+        let path = try XCTUnwrap(
+            Bundle.main.url(forResource: "PSContent", withExtension: "sqlite")).path
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &statement, nil), SQLITE_OK, sql)
+        let prepared = try XCTUnwrap(statement)
+        while sqlite3_step(prepared) == SQLITE_ROW { try row(prepared) }
+    }
+
+    private static func text(_ statement: OpaquePointer, _ column: Int32) -> String {
+        sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+    }
+
+    /// The store finds a chunk's rows and fields by its separators' bytes, where it
+    /// once split the whole chunk with Foundation. Every row of every chunk, of every
+    /// table and module, is the same either way.
+    func testEveryRowOfEveryChunkIsReadAsItsSeparatorsPartIt() throws {
+        for (table, modules, rows) in [
+            ("plain_texts_chunks", 2, 34_239), ("dict_chunks", 3, 15_824), ("notes_chunks", 1, 6_959),
+        ] {
+            var seen: Set<String> = [], read = 0
+            try Self.query("SELECT module, chunk_id, row_count, raw_size, blob FROM \(table);") {
+                let name = "\(table) \(Self.text($0, 0)) \(sqlite3_column_int($0, 1))"
+                let packed = Data(bytes: try XCTUnwrap(sqlite3_column_blob($0, 4)),
+                                  count: Int(sqlite3_column_bytes($0, 4)))
+                let raw = try XCTUnwrap(PSContentStore.inflate(
+                    packed, expected: Int(sqlite3_column_int64($0, 3))), name)
+                let split = try XCTUnwrap(String(data: raw, encoding: .utf8), name)
+                    .components(separatedBy: "\u{001E}")
+                    .map { $0.components(separatedBy: "\u{001F}") }
+
+                let chunk = PSContentStore.Chunk(raw)
+                XCTAssertEqual(chunk.rowCount, split.count, name)
+                XCTAssertEqual(chunk.rowCount, Int(sqlite3_column_int($0, 2)), name)
+                for (row, fields) in split.enumerated() {
+                    let same = fields.indices.allSatisfy {
+                        chunk.field($0, of: fields.count, inRow: row) == fields[$0]
+                    }
+                    if !same { return XCTFail("\(name): row \(row) is not as it was") }
+                }
+                seen.insert(Self.text($0, 0))
+                read += split.count
+            }
+            XCTAssertEqual(seen.count, modules, table)
+            XCTAssertEqual(read, rows, table)
+        }
+    }
+
+    /// A field is nil when it is not there to be read, and never another's text.
+    func testAChunksFieldIsNilWhereTheRowIsNotOfThatShape() {
+        let chunk = PSContentStore.Chunk(Data("a\u{1F}b\u{1E}\u{1E}c\u{1F}".utf8) + [0x1E, 0xFF])
+        XCTAssertEqual(chunk.rowCount, 4)
+        XCTAssertEqual(chunk.field(0, of: 2, inRow: 0), "a")
+        XCTAssertEqual(chunk.field(1, of: 2, inRow: 0), "b")
+        XCTAssertNil(chunk.field(0, of: 3, inRow: 0), "a row of two fields read as one of three")
+        XCTAssertEqual(chunk.field(0, of: 1, inRow: 1), "", "an empty row is one empty field")
+        XCTAssertEqual(chunk.field(1, of: 2, inRow: 2), "", "a last field can be empty")
+        XCTAssertNil(chunk.field(0, of: 1, inRow: 3), "not UTF-8")
+        XCTAssertNil(chunk.field(0, of: 1, inRow: 4), "past the end")
+        XCTAssertEqual(PSContentStore.Chunk(Data()).field(0, of: 1, inRow: 0), "")
+    }
+
+    /// The index build's cursor reads its list of verses a page at a time, and every
+    /// verse is still there, once, in order and with its own text.
+    func testTheVerseCursorReadsEveryVerseOfAModuleInOrder() throws {
+        let store = try store()
+        for (module, count) in [("KJV", 31_102), ("MHCC", 27_715)] {
+            var expected: [(ordinal: Int, ref: String, textID: Int)] = []
+            try Self.query("SELECT ordinal, osis_ref, text_id FROM verses_plain"
+                           + " WHERE module='\(module)' ORDER BY ordinal;") {
+                expected.append((Int(sqlite3_column_int64($0, 0)), Self.text($0, 1),
+                                 Int(sqlite3_column_int64($0, 2))))
+            }
+            XCTAssertEqual(expected.count, count)
+
+            let cursor = store.verseCursor(module: module)
+            XCTAssertEqual(cursor.count, count)
+            var texts: [Int: String] = [:]
+            var read = 0
+            while let row = cursor.next() {
+                guard read < count, row.ordinal == expected[read].ordinal,
+                      row.osisRef == expected[read].ref else {
+                    return XCTFail("\(module): row \(read) is \(row.osisRef)")
+                }
+                // Verses that share a text share its row.
+                let id = expected[read].textID
+                XCTAssertEqual(texts[id] ?? row.textPlain, row.textPlain, row.osisRef)
+                texts[id] = row.textPlain
+                read += 1
+            }
+            XCTAssertFalse(cursor.failed)
+            XCTAssertEqual(read, count)
+            XCTAssertEqual(store.plainText(module: module, osisRef: expected[count / 2].ref),
+                           texts[expected[count / 2].textID])
+        }
+    }
+
+    /// A chapter's headings are found as a range of their keys, and are the ones a
+    /// reading of the whole table gives it.
+    func testEveryHeadingIsFoundInItsOwnChapterAndNoOther() throws {
+        let store = try store()
+        var expected: [String: [String]] = [:]
+        try Self.query("SELECT osis_ref, bucket, seq, canonical, html FROM headings"
+                       + " WHERE module='KJV' ORDER BY seq;") {
+            let parts = Self.text($0, 0).components(separatedBy: ":")
+            expected[parts[0], default: []].append(
+                "\(parts[1]) \(Self.text($0, 1)) \(sqlite3_column_int($0, 2))"
+                + " \(sqlite3_column_int($0, 3)) \(Self.text($0, 4))")
+        }
+        XCTAssertEqual(expected.values.map(\.count).reduce(0, +), 1_322)
+
+        var found = 0
+        for book in try resolver().books {
+            for chapter in 1...book.chapterCount {
+                let name = "\(book.longName) \(chapter)"
+                let headings = store.headings(module: "KJV", bookName: book.longName, chapter: chapter)
+                let read = headings.flatMap { verse, headings in
+                    headings.map { "\(verse) \($0.bucket) \($0.seq) \($0.canonical ? 1 : 0) \($0.html)" }
+                }
+                XCTAssertEqual(read.sorted(), (expected[name] ?? []).sorted(), name)
+                found += read.count
+            }
+        }
+        XCTAssertEqual(found, 1_322)
+    }
+
+    /// A commentary chapter reads the bodies it names and no others, so a bad one
+    /// elsewhere in the table does not reach it. One of its own that is bad or is not
+    /// there is a chapter that cannot be read, and never a blank slot.
+    func testACommentaryChapterReadsOnlyTheBodiesItNames() throws {
+        let john = try XCTUnwrap(try store().chapterRecords(module: "MHCC", bookOsis: "John", chapter: 3))
+        var ids: [String] = []
+        try Self.query("SELECT blob, raw_size FROM chapters"
+                       + " WHERE module='MHCC' AND book_osis='John' AND chapter=3;") {
+            let packed = Data(bytes: try XCTUnwrap(sqlite3_column_blob($0, 0)),
+                              count: Int(sqlite3_column_bytes($0, 0)))
+            let raw = try XCTUnwrap(PSContentStore.inflate(packed, expected: Int(sqlite3_column_int64($0, 1))))
+            ids = String(decoding: raw, as: UTF8.self).components(separatedBy: "\0").filter { !$0.isEmpty }
+        }
+        let named = Set(ids).sorted().joined(separator: ",")
+        let one = try XCTUnwrap(ids.last)
+
+        func chapter(after sql: String) throws -> PSChapterRecords? {
+            let copy = try makeStoreCopy { try Self.exec(sql, on: $0) }
+            return try XCTUnwrap(PSContentStore(path: copy.path, reportFailures: false))
+                .chapterRecords(module: "MHCC", bookOsis: "John", chapter: 3)
+        }
+        XCTAssertEqual(
+            try chapter(after: "UPDATE bodies SET blob=x'00' WHERE id NOT IN (\(named));")?.records,
+            john.records, "a body of another chapter's stopped this one")
+        XCTAssertNil(try chapter(after: "UPDATE bodies SET blob=x'00' WHERE id=\(one);"))
+        XCTAssertNil(try chapter(after: "DELETE FROM bodies WHERE id=\(one);"),
+                     "a body that is not there must not be a blank slot")
+    }
+
+    /// A module without Strong's numbers has no word maps, and its chunks are not read
+    /// to find that out.
+    func testAModuleWithoutStrongsIsNotReadForWordMaps() throws {
+        func maps(_ store: PSContentStore?) throws -> Int {
+            try XCTUnwrap(store).wordMaps(
+                module: "KJV", bookOsis: "Gen", bookName: "Genesis", chapter: 1).count
+        }
+        let copy = try makeStoreCopy {
+            try Self.exec("UPDATE content_meta SET value='' WHERE key='module.KJV.features';", on: $0)
+        }
+        XCTAssertEqual(try maps(try store()), 31)
+        XCTAssertEqual(try maps(PSContentStore(path: copy.path, reportFailures: false)), 0)
+    }
+
+    /// What a background prefetch of chapters asks for, asked for on several threads at
+    /// once, is what one thread is given. Run it with the thread sanitizer on when this
+    /// path changes.
+    func testAChapterCanBeReadOnSeveralThreadsAtOnce() throws {
+        let store = try store()
+        let reader = PSContentReader.shared
+        let refs = ["Genesis 1", "Psalms 3", "Psalms 119", "Matthew 26", "Luke 21", "III John 1"]
+        struct Read: Equatable {
+            var document: ChapterDocument?
+            var commentary: ChapterDocument?
+            var maps: [Int: String]
+            var headings: Int
+            var isStrongs: Bool
+        }
+        func read(_ ref: String) -> Read {
+            let (book, chapter) = PSBookOSISResolver.shared!.resolve(ref: ref)!
+            func document(_ module: String, _ kind: PSChapterAssembler.ModuleKind) -> ChapterDocument? {
+                reader.chapterDocument(module: module, ref: ref, kind: kind,
+                                       options: reader.options(forModule: module),
+                                       applyBookmarkHighlights: false)
+            }
+            return Read(
+                document: document("KJV", .bible),
+                commentary: document("MHCC", .commentary),
+                maps: reader.wordMaps(module: "KJV", ref: ref),
+                headings: store.headings(module: "KJV", bookName: book.longName, chapter: chapter).count,
+                isStrongs: store.moduleHasFeature("KJV", "Strongs"))
+        }
+        let alone = refs.map(read)
+        XCTAssertFalse(alone.contains { $0.document == nil || $0.commentary == nil || $0.maps.isEmpty })
+
+        let differing = OSAllocatedUnfairLock(initialState: [String]())
+        DispatchQueue.concurrentPerform(iterations: 8 * refs.count) { iteration in
+            let index = iteration % refs.count
+            if read(refs[index]) != alone[index] {
+                differing.withLock { $0.append(refs[index]) }
+            }
+        }
+        XCTAssertEqual(differing.withLock { $0 }, [])
     }
 
     // MARK: - Chapter bodies vs the live-SWORD fixtures

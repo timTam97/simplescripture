@@ -24,8 +24,8 @@
 //  through `PSContentStore.fail` (assertionFailure in debug, alog in release)
 //  and return nil. One malformed chapter must not brick the app:
 //
-//    5. A chunk that fails to inflate or is not UTF-8, or whose row_count /
-//       raw_size disagrees with its blob.
+//    5. A chunk that fails to inflate, or whose row_count / raw_size disagrees
+//       with its blob, or a row read from one that is not UTF-8.
 //    6. A chapter blob whose record count disagrees with entry_count.
 //    7. An MHCC body id that does not resolve in `bodies`.
 //    8. A malformed token stream (unterminated token, wrong field count, unknown
