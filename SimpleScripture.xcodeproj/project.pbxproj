@@ -49,6 +49,7 @@
 		5A1F70B0000000000000LX34 /* PSLexiconTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000LX33 /* PSLexiconTextTests.swift */; };
 		5A1F70B0000000000000LX38 /* DictionaryModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000LX37 /* DictionaryModelTests.swift */; };
 		5A1F70B0000000000000IL42 /* SwiftUIInterlinearViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */; };
+		5A1F70B0000000000000PF02 /* ReaderPerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B0000000000000PF01 /* ReaderPerformanceTests.swift */; };
 		5A1F70B00000000000CTR102 /* PSContentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR101 /* PSContentStore.swift */; };
 		5A1F70B00000000000CTR202 /* PSBookOSISResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR201 /* PSBookOSISResolver.swift */; };
 		5A1F70B00000000000CTR302 /* PSChapterExpander.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1F70B00000000000CTR301 /* PSChapterExpander.swift */; };
@@ -172,6 +173,7 @@
 		5A1F70B0000000000000LX33 /* PSLexiconTextTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = PSLexiconTextTests.swift; path = Classes/PSLexiconTextTests.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000LX37 /* DictionaryModelTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = DictionaryModelTests.swift; path = Classes/DictionaryModelTests.swift; sourceTree = "<group>"; };
 		5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = SwiftUIInterlinearViewTests.swift; path = Classes/SwiftUIInterlinearViewTests.swift; sourceTree = "<group>"; };
+		5A1F70B0000000000000PF01 /* ReaderPerformanceTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = ReaderPerformanceTests.swift; path = Classes/ReaderPerformanceTests.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR101 /* PSContentStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSContentStore.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR201 /* PSBookOSISResolver.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSBookOSISResolver.swift; sourceTree = "<group>"; };
 		5A1F70B00000000000CTR301 /* PSChapterExpander.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PSChapterExpander.swift; sourceTree = "<group>"; };
@@ -579,6 +581,7 @@
 				5A1F70B0000000000000LX33 /* PSLexiconTextTests.swift */,
 				5A1F70B0000000000000LX37 /* DictionaryModelTests.swift */,
 				5A1F70B0000000000000IL41 /* SwiftUIInterlinearViewTests.swift */,
+				5A1F70B0000000000000PF01 /* ReaderPerformanceTests.swift */,
 				5A1F70B0000000000000F003 /* SimpleScriptureTests-Bridging-Header.h */,
 			);
 			name = PocketSwordTests;
@@ -811,6 +814,7 @@
 				5A1F70B0000000000000LX34 /* PSLexiconTextTests.swift in Sources */,
 				5A1F70B0000000000000LX38 /* DictionaryModelTests.swift in Sources */,
 				5A1F70B0000000000000IL42 /* SwiftUIInterlinearViewTests.swift in Sources */,
+				5A1F70B0000000000000PF02 /* ReaderPerformanceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
