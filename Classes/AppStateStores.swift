@@ -775,7 +775,6 @@ final class HistoryStore {
         }
 
         defaults.set(history, forKey: AppConstants.historyName)
-        defaults.synchronize()
         cloudStore.set(history, forKey: AppConstants.historyName)
         notificationCenter.post(name: .historyChanged, object: nil)
     }
