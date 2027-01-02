@@ -76,12 +76,12 @@ enum InlineLink: Equatable, Hashable {
     /// `StrongsWordLink.id`). `InlineLink(url:)` ignores the query, so the
     /// link means what `.strongsWord(numbers:)` does; the query is how a tap
     /// says which of a chapter's equal words it landed on.
+    ///
+    /// Spelled out, and not put together from components as `url` is: a number is a
+    /// letter and digits, with nothing in it to escape, and a chapter has up to a
+    /// thousand of these, made again at every drawing of their row.
     static func strongsWordURL(numbers: [String], id: Int) -> URL? {
-        guard let url = InlineLink.strongsWord(numbers: numbers).url,
-              var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        else { return nil }
-        components.queryItems = [URLQueryItem(name: "at", value: String(id))]
-        return components.url
+        URL(string: "pslink://strongsword/\(numbers.joined(separator: "/"))?at=\(id)")
     }
 
     static func isStrongsWordURL(_ url: URL) -> Bool {
@@ -412,20 +412,28 @@ enum PSChapterDocumentBuilder {
     // The v2 token grammar. Deliberately duplicated from `PSChapterExpander`
     // rather than shared: the emitters are independent by design (see this
     // file's header). A test asserts the two tables agree.
-    private static let strongsOpen: Character    = "\u{0001}"
-    private static let strongsClose: Character   = "\u{0002}"
-    private static let morphOpen: Character      = "\u{0003}"
-    private static let morphClose: Character     = "\u{0004}"
-    private static let noteOpen: Character       = "\u{0005}"
-    private static let noteClose: Character      = "\u{0006}"
-    private static let xrefOpen: Character       = "\u{0007}"
-    private static let xrefClose: Character      = "\u{0008}"
-    private static let titleOpen: Character      = "\u{000B}"
-    private static let titleClose: Character     = "\u{000C}"
-    private static let scripRefOpen: Character   = "\u{000E}"
-    private static let scripRefClose: Character  = "\u{000F}"
-    private static let redLetterOpen: Character  = "\u{0011}"
-    private static let redLetterClose: Character = "\u{0012}"
+    //
+    // Read as bytes, not characters: every token is ASCII, which in UTF-8 is that
+    // character and nothing else, and a chapter cut up by `Character` took five to
+    // nine times as long to build (Matthew 26: 3.2 ms against 0.35, and 4.4 against
+    // 0.87 with the numbers on. MEASURED 2027-01-03, `-O`, iPhone simulator).
+    private static let strongsOpen: UInt8    = 0x01
+    private static let strongsClose: UInt8   = 0x02
+    private static let morphOpen: UInt8      = 0x03
+    private static let morphClose: UInt8     = 0x04
+    private static let noteOpen: UInt8       = 0x05
+    private static let noteClose: UInt8      = 0x06
+    private static let xrefOpen: UInt8       = 0x07
+    private static let xrefClose: UInt8      = 0x08
+    private static let titleOpen: UInt8      = 0x0B
+    private static let titleClose: UInt8     = 0x0C
+    private static let scripRefOpen: UInt8   = 0x0E
+    private static let scripRefClose: UInt8  = 0x0F
+    private static let redLetterOpen: UInt8  = 0x11
+    private static let redLetterClose: UInt8 = 0x12
+
+    /// Part of a record, in UTF-8.
+    private typealias Bytes = Slice<UnsafeBufferPointer<UInt8>>
 
     /// The per-render inputs, mirroring `PSChapterAssembler.Config`.
     struct Config {
@@ -518,7 +526,7 @@ enum PSChapterDocumentBuilder {
                 let hoisted = hoistLeadingTitles(&runs)
                 verse.headings.append(contentsOf: hoisted)
 
-                verse.runs = runs
+                verse.runs = joined(runs)
                 // Bibles only, as in the assembler, whose lookup sits inside its
                 // `case .bible`. A commentary row's number is the loop counter of the
                 // first slot of a verse RANGE (MHCC Genesis 1 has rows 0, 1, 3, 6, …), so
@@ -572,11 +580,18 @@ enum PSChapterDocumentBuilder {
     private static func opensParagraph(_ runs: [InlineRun]) -> Bool {
         for run in runs {
             if run.isMarker { continue }
+            if opensWithPrintedASCII(run.text) { return false }
             let trimmed = run.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
             return trimmed.hasPrefix("\u{00B6}")
         }
         return false
+    }
+
+    /// Whether a text's first byte is an ASCII character that is drawn: neither
+    /// whitespace nor the pilcrow.
+    private static func opensWithPrintedASCII(_ text: String) -> Bool {
+        text.utf8.first.map { (0x21...0x7E).contains($0) } ?? false
     }
 
     /// The assembler's leading-whitespace strip, applied across runs:
@@ -589,6 +604,8 @@ enum PSChapterDocumentBuilder {
     ///    no row — the engine showed it as a space that collapsed to nothing, in
     ///    all but five KJV chapters with headings off. See `build`'s drop rule.
     private static func stripLeadingWhitespace(_ runs: inout [InlineRun]) {
+        // Nearly every record, and the search below is not cheap.
+        if let first = runs.first, opensWithPrintedASCII(first.text) { return }
         // Nothing to cut back to → leave it exactly as it is.
         guard runs.contains(where: {
             $0.text.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted) != nil
@@ -646,9 +663,27 @@ enum PSChapterDocumentBuilder {
         return hoisted
     }
 
+    /// `runs` with those that stand together and are drawn alike made one.
+    ///
+    /// A token parts the text round it whether or not it is drawn, so with the
+    /// numbers hidden a verse was a run for every tagged word of it, and each was
+    /// styled and measured by itself whenever its row was drawn.
+    private static func joined(_ runs: [InlineRun]) -> [InlineRun] {
+        var joined: [InlineRun] = []
+        for run in runs {
+            if let last = joined.last, last.style == run.style,
+               last.link == nil, run.link == nil, !last.isMarker, !run.isMarker {
+                joined[joined.count - 1].text += run.text
+            } else {
+                joined.append(run)
+            }
+        }
+        return joined
+    }
+
     // MARK: Token expansion
 
-    private static func closingToken(for open: Character) -> Character? {
+    private static func closingToken(for open: UInt8) -> UInt8? {
         switch open {
         case strongsOpen:   return strongsClose
         case morphOpen:     return morphClose
@@ -662,7 +697,7 @@ enum PSChapterDocumentBuilder {
     }
 
     private static func gatingAxis(
-        for open: Character
+        for open: UInt8
     ) -> ((PSChapterExpander.Options) -> Bool)? {
         switch open {
         case strongsOpen:        return { $0.strongs }
@@ -679,42 +714,45 @@ enum PSChapterDocumentBuilder {
     ///
     /// The literal text between tokens carries the only raw HTML the corpus has —
     /// `<i class="transChangeAdded">` and `<font size="-1">` — so it goes through
-    /// `inlineRuns(fromMarkup:)` rather than being taken verbatim.
+    /// `appendInlineRuns(fromMarkup:to:)` rather than being taken verbatim.
     static func runs(from input: String,
                      options: PSChapterExpander.Options,
                      reportFailures: Bool = true) -> [InlineRun]? {
-        var out: [InlineRun] = []
-        var literal = ""
-        let chars = Array(input)
-        var i = 0
-
-        func flushLiteral(_ style: InlineStyle) {
-            guard !literal.isEmpty else { return }
-            out.append(contentsOf: inlineRuns(fromMarkup: literal, baseStyle: style))
-            literal = ""
+        var input = input
+        return input.withUTF8 {
+            runs(in: $0[...], options: options, reportFailures: reportFailures)
         }
+    }
 
-        while i < chars.count {
-            let c = chars[i]
+    private static func runs(in bytes: Bytes,
+                             options: PSChapterExpander.Options,
+                             reportFailures: Bool) -> [InlineRun]? {
+        var out: [InlineRun] = []
+        /// Where the text since the last token starts.
+        var literal = bytes.startIndex
+        var i = bytes.startIndex
+
+        while i < bytes.endIndex {
+            let c = bytes[i]
             guard let closer = closingToken(for: c) else {
-                literal.append(c)
                 i += 1
                 continue
             }
-            guard let end = nextIndex(of: closer, in: chars, from: i + 1) else {
+            guard let end = bytes[(i + 1)...].firstIndex(of: closer) else {
                 PSContentStore.fail(
-                    "unterminated token U+\(String(format: "%04X", c.unicodeScalars.first!.value))",
+                    "unterminated token U+\(String(format: "%04X", Int(c)))",
                     report: reportFailures)
                 return nil
             }
-            let payload = String(chars[(i + 1)..<end])
-            flushLiteral([])
+            let payload = bytes[(i + 1)..<end]
+            appendInlineRuns(fromMarkup: bytes[literal..<i], to: &out)
+            literal = end + 1
 
             if let axis = gatingAxis(for: c), !axis(options) {
                 // Option off. Red-letter keeps its payload; the anchors have no
                 // surviving text of their own. Identical to the HTML emitter.
                 if c == redLetterOpen {
-                    guard let inner = runs(from: payload, options: options,
+                    guard let inner = runs(in: payload, options: options,
                                            reportFailures: reportFailures) else { return nil }
                     out += inner
                 }
@@ -730,9 +768,9 @@ enum PSChapterDocumentBuilder {
                 guard let run = morphRun(payload, reportFailures) else { return nil }
                 out.append(run)
             case noteOpen, xrefOpen:
-                let fields = payload.components(separatedBy: "|")
+                let fields = fields(of: payload)
                 guard fields.count == 3 else {
-                    PSContentStore.fail("bad note payload: \(payload.debugDescription)",
+                    PSContentStore.fail("bad note payload: \(string(payload).debugDescription)",
                                         report: reportFailures)
                     return nil
                 }
@@ -745,8 +783,8 @@ enum PSChapterDocumentBuilder {
                               isMarker: true)
                 )
             case titleOpen:
-                guard let inner = runs(from: payload, options: options,
-                                        reportFailures: reportFailures) else { return nil }
+                guard let inner = runs(in: payload, options: options,
+                                       reportFailures: reportFailures) else { return nil }
                 // Marked so `hoistLeadingTitles` can lift it into a heading, and
                 // bold because that is what `<p><b>` meant.
                 out += inner.map {
@@ -756,8 +794,8 @@ enum PSChapterDocumentBuilder {
                     return run
                 }
             case scripRefOpen:
-                guard !payload.contains("|") else {
-                    PSContentStore.fail("bad scripRef payload: \(payload.debugDescription)",
+                guard !payload.contains(UInt8(ascii: "|")) else {
+                    PSContentStore.fail("bad scripRef payload: \(string(payload).debugDescription)",
                                         report: reportFailures)
                     return nil
                 }
@@ -766,11 +804,11 @@ enum PSChapterDocumentBuilder {
                 // token. Unreachable for the shipped content; recorded as a zero-width run
                 // so a future module's link is not silently dropped.
                 out.append(
-                    InlineRun(text: "", link: .scriptRef(value: payload))
+                    InlineRun(text: "", link: .scriptRef(value: string(payload)))
                 )
             case redLetterOpen:
-                guard let inner = runs(from: payload, options: options,
-                                        reportFailures: reportFailures) else { return nil }
+                guard let inner = runs(in: payload, options: options,
+                                       reportFailures: reportFailures) else { return nil }
                 // The HTML carried a literal space after each of the span's tags
                 // (`<span class="WordOfChrist"> ` / `</span> `), and a browser folded
                 // each into any whitespace on the other side of its tag. `Text` folds
@@ -802,8 +840,8 @@ enum PSChapterDocumentBuilder {
                 // A literal space or newline, NOT `isWhitespace`: what follows may be
                 // another token's sentinel, and U+000B / U+000C (the title pair) are
                 // whitespace to Swift without putting any in the text.
-                let next: Character? = end + 1 < chars.count ? chars[end + 1] : nil
-                if !(next == " " || next == "\n") {
+                let next = end + 1 < bytes.endIndex ? bytes[end + 1] : nil
+                if !(next == UInt8(ascii: " ") || next == UInt8(ascii: "\n")) {
                     out.append(InlineRun(text: " ", style: .wordOfChrist))
                 }
             default:
@@ -812,52 +850,52 @@ enum PSChapterDocumentBuilder {
             }
             i = end + 1
         }
-        flushLiteral([])
+        appendInlineRuns(fromMarkup: bytes[literal...], to: &out)
         return out
     }
 
-    private static func nextIndex(of target: Character,
-                                 in chars: [Character],
-                                 from start: Int) -> Int? {
-        var i = start
-        while i < chars.count {
-            if chars[i] == target { return i }
-            i += 1
-        }
-        return nil
+    private static func string(_ bytes: Bytes) -> String {
+        String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// A token's `|`-separated fields, empty ones included.
+    private static func fields(of payload: Bytes) -> [String] {
+        payload.split(separator: UInt8(ascii: "|"), omittingEmptySubsequences: false)
+            .map(string)
     }
 
     /// `\x01 G|H|- value \x02`, or the explicit `*type|value|shown` form.
-    private static func strongsRun(_ payload: String, _ report: Bool) -> InlineRun? {
+    private static func strongsRun(_ payload: Bytes, _ report: Bool) -> InlineRun? {
         let type: String
         let value: String
         let shown: String
-        if payload.hasPrefix("*") {
-            let fields = String(payload.dropFirst()).components(separatedBy: "|")
+        guard let flag = payload.first else {
+            PSContentStore.fail("empty strongs payload", report: report)
+            return nil
+        }
+        if flag == UInt8(ascii: "*") {
+            let fields = fields(of: payload.dropFirst())
             guard fields.count == 3 else {
-                PSContentStore.fail("bad strongs payload: \(payload.debugDescription)",
+                PSContentStore.fail("bad strongs payload: \(string(payload).debugDescription)",
                                     report: report)
                 return nil
             }
             (type, value, shown) = (fields[0], fields[1], fields[2])
         } else {
-            guard let flag = payload.first else {
-                PSContentStore.fail("empty strongs payload", report: report)
-                return nil
-            }
-            value = String(payload.dropFirst())
+            value = string(payload.dropFirst())
             shown = value
             switch flag {
-            case "G": type = "Greek"
-            case "H": type = "Hebrew"
-            case "-": type = ""
+            case UInt8(ascii: "G"): type = "Greek"
+            case UInt8(ascii: "H"): type = "Hebrew"
+            case UInt8(ascii: "-"): type = ""
             default:
-                PSContentStore.fail("bad strongs flag '\(flag)'", report: report)
+                PSContentStore.fail("bad strongs flag in \(string(payload).debugDescription)",
+                                    report: report)
                 return nil
             }
         }
         // `<H0430>` — the angle brackets were `&lt;`/`&gt;` in the HTML.
-        return InlineRun(text: "<\(shown)>",
+        return InlineRun(text: "<" + shown + ">",
                          style: .smaller,
                          link: .strongs(type: type, value: value),
                          isMarker: true)
@@ -865,35 +903,27 @@ enum PSChapterDocumentBuilder {
 
     /// `\x03 type|value \x04`, or the explicit `*type|value|shown` form. Both
     /// derivations `PSChapterExpander` reconstructs are reconstructed here too.
-    private static func morphRun(_ payload: String, _ report: Bool) -> InlineRun? {
-        let type: String
-        let value: String
-        var shown: String
-        if payload.hasPrefix("*") {
-            let fields = String(payload.dropFirst()).components(separatedBy: "|")
-            guard fields.count == 3 else {
-                PSContentStore.fail("bad morph payload: \(payload.debugDescription)",
-                                    report: report)
-                return nil
-            }
-            (type, value, shown) = (fields[0], fields[1], fields[2])
-        } else {
-            let fields = payload.components(separatedBy: "|")
-            guard fields.count == 2 else {
-                PSContentStore.fail("bad morph payload: \(payload.debugDescription)",
-                                    report: report)
-                return nil
-            }
-            value = fields[1]
-            type = fields[0].isEmpty ? "strongMorph%3A" + value : fields[0]
-            shown = value
-            let v = Array(value)
-            if v.count >= 3, v[0] == "T", v[1] == "H" || v[1] == "G",
-               v[2].isNumber, v[2].isASCII {
-                shown = String(v[2...])
+    private static func morphRun(_ payload: Bytes, _ report: Bool) -> InlineRun? {
+        let isExplicit = payload.first == UInt8(ascii: "*")
+        let fields = fields(of: isExplicit ? payload.dropFirst() : payload)
+        guard fields.count == (isExplicit ? 3 : 2) else {
+            PSContentStore.fail("bad morph payload: \(string(payload).debugDescription)",
+                                report: report)
+            return nil
+        }
+        let value = fields[1]
+        var type = fields[0]
+        var shown = isExplicit ? fields[2] : value
+        if !isExplicit {
+            if type.isEmpty { type = "strongMorph%3A" + value }
+            // `TH8804` and `TG5719` are shown as their numbers.
+            let number = value.utf8.dropFirst(2)
+            if value.hasPrefix("TH") || value.hasPrefix("TG"),
+               let digit = number.first, (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(digit) {
+                shown = String(Substring(number))
             }
         }
-        return InlineRun(text: "(\(shown))",
+        return InlineRun(text: "(" + shown + ")",
                          style: .smaller,
                          link: .morph(type: type, value: value),
                          isMarker: true)
@@ -909,12 +939,11 @@ enum PSChapterDocumentBuilder {
     /// unrecognised tag is DROPPED rather than shown as literal text — the HTML
     /// renderer would not have displayed it either — and reported in debug so a
     /// vocabulary change cannot pass silently.
-    static func inlineRuns(fromMarkup markup: String,
-                           baseStyle: InlineStyle) -> [InlineRun] {
-        var out: [InlineRun] = []
-        var style = baseStyle
+    private static func appendInlineRuns(fromMarkup markup: Bytes,
+                                         to out: inout [InlineRun]) {
+        var style: InlineStyle = []
         var text = ""
-        var i = markup.startIndex
+        var rest = markup
 
         func flush() {
             guard !text.isEmpty else { return }
@@ -922,20 +951,13 @@ enum PSChapterDocumentBuilder {
             text = ""
         }
 
-        while i < markup.endIndex {
-            let c = markup[i]
-            guard c == "<" else {
-                text.append(c)
-                i = markup.index(after: i)
-                continue
-            }
-            guard let close = markup[i...].firstIndex(of: ">") else {
-                // An unterminated `<` is literal text.
-                text.append(contentsOf: markup[i...])
-                break
-            }
-            let tag = String(markup[markup.index(after: i)..<close])
+        while let open = rest.firstIndex(of: UInt8(ascii: "<")),
+              // An unterminated `<` is literal text.
+              let close = rest[open...].firstIndex(of: UInt8(ascii: ">")) {
+            text += string(rest[..<open])
             flush()
+            let tag = string(rest[(open + 1)..<close])
+            rest = rest[(close + 1)...]
             let lower = tag.lowercased()
             if lower.hasPrefix("i ") || lower == "i" {
                 style.insert(lower.contains("transchangeadded") ? .transChangeAdded : .italic)
@@ -958,10 +980,9 @@ enum PSChapterDocumentBuilder {
                     + " reader is dropping it; the corpus scan found only i/font",
                     report: false)
             }
-            i = markup.index(after: close)
         }
+        text += string(rest)
         flush()
-        return out
     }
 
     /// Decode the entity forms the corpus uses.
@@ -971,7 +992,7 @@ enum PSChapterDocumentBuilder {
     /// ones the expander's own anchor templates emit (`&amp;` `&lt;` `&gt;`
     /// `&quot;` `&apos;`) so a run that came through markup reads correctly.
     static func decodeEntities(_ input: String) -> String {
-        guard input.contains("&") else { return input }
+        guard input.utf8.contains(UInt8(ascii: "&")) else { return input }
         var out = ""
         out.reserveCapacity(input.count)
         var i = input.startIndex

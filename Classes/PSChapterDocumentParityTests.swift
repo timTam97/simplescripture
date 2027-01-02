@@ -511,7 +511,7 @@ final class PSChapterDocumentParityTests: XCTestCase {
         XCTAssertTrue(unexpected.isEmpty,
                       "chapter records carry raw tags the native reader does not model: "
                       + "\(unexpected.sorted()). Model them in "
-                      + "PSChapterDocumentBuilder.inlineRuns(fromMarkup:) or the "
+                      + "PSChapterDocumentBuilder.appendInlineRuns(fromMarkup:to:) or the "
                       + "reader will drop them silently.")
     }
 
@@ -1355,6 +1355,32 @@ final class PSChapterDocumentParityTests: XCTestCase {
             options: .allOff)).body
         XCTAssertTrue(html.contains("rgba(0,255,0,0.8)") && html.contains("rgba(255,0,0,0.8)"))
         XCTAssertEqual(red.asked, 1)
+    }
+
+    /// Text that is drawn alike is one run. A token that is not drawn used to part the
+    /// text at its place, so with the numbers hidden a verse was a run for every tagged
+    /// word, and each was styled by itself at every drawing of the row.
+    func testAVersesTextIsNotPartedWhereATokenIsNotDrawn() throws {
+        func verse(_ number: Int, of ref: String, _ options: PSChapterExpander.Options) throws -> [InlineRun] {
+            let document = try XCTUnwrap(PSContentReader.shared.chapterDocument(
+                module: "KJV", ref: ref, kind: .bible, options: options,
+                applyBookmarkHighlights: false))
+            let parted = document.verses.flatMap { zip($0.runs, $0.runs.dropFirst()) }
+                .first { $0.style == $1.style && $0.link == nil && $1.link == nil }
+            XCTAssertNil(parted.map { "\($0.text)|\($1.text)" }, ref)
+            return try XCTUnwrap(document.verses.first { $0.number == number }).runs
+        }
+        XCTAssertEqual(try verse(1, of: "Genesis 1", .allOff).map(\.text),
+                       ["In the beginning God created the heaven and the earth."])
+        // What is drawn otherwise still parts it: the supplied "was", the numbers.
+        XCTAssertEqual(
+            try verse(2, of: "Genesis 1", .allOff).filter { $0.style == .transChangeAdded }.map(\.text),
+            ["was"])
+        var numbers = PSChapterExpander.Options.allOff
+        numbers.strongs = true
+        XCTAssertEqual(try verse(1, of: "Genesis 1", numbers).filter(\.isMarker).count, 7)
+        _ = try verse(16, of: "John 3", .allOn)
+        _ = try verse(1, of: "Psalms 3", .allOn)
     }
 
     // MARK: - The intro slot and its title
