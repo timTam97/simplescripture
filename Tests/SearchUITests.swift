@@ -33,7 +33,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
 
         selectWorkspace("Search")
         let buildIndex = app.buttons["search.index-build"]
-        if buildIndex.waitForExistence(timeout: 2) {
+        if waitUntil(timeout: 2, { buildIndex.exists }) {
             buildIndex.tap()
             XCTAssertTrue(
                 app.staticTexts["Search Scripture"].waitForExistence(timeout: 60),
@@ -42,7 +42,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
         }
 
         let field = app.searchFields["Search"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText("Noah")
 
@@ -60,14 +60,13 @@ final class SearchUITests: SimpleScriptureUITestCase {
 
         let verse = app.links["pslink://versemenu/29"]
         XCTAssertTrue(
-            verse.waitForExistence(timeout: 5),
+            verse.waitForExistence(timeout: 15),
             "The reader did not scroll to the result's verse."
         )
         let navigationBarBottom = app.navigationBars.firstMatch.frame.maxY
-        let tabBarTop = app.tabBars.firstMatch.frame.minY
         XCTAssertGreaterThanOrEqual(verse.frame.minY, navigationBarBottom - 1)
         XCTAssertLessThan(
-            verse.frame.minY, tabBarTop,
+            verse.frame.minY, footOfThePage,
             "Verse 29 is in the hierarchy but not on screen."
         )
     }
@@ -102,17 +101,14 @@ final class SearchUITests: SimpleScriptureUITestCase {
         assertWorkspaceTabsVisible()
         XCTAssertTrue(app.searchFields["Search"].isHittable)
 
-        let tabBarFrame = app.tabBars.firstMatch.frame
+        let tabBarFrame = workspaceTab("Read").frame
         let navigationBarFrame = app.navigationBars["Search"].frame
         let scopeFrame = app.segmentedControls["search.scope"].frame
-        let visibleResult = try XCTUnwrap(
-            results.allElementsBoundByIndex.first(where: \.isHittable)
-        )
-        visibleResult.swipeUp()
+        try XCTUnwrap(resultInTheClear).swipeUp()
         assertWorkspaceTabsVisible()
-        XCTAssertEqual(app.tabBars.firstMatch.frame.height,
+        XCTAssertEqual(workspaceTab("Read").frame.height,
                        tabBarFrame.height, accuracy: 1)
-        XCTAssertEqual(app.tabBars.firstMatch.frame.minY,
+        XCTAssertEqual(workspaceTab("Read").frame.minY,
                        tabBarFrame.minY, accuracy: 1)
         XCTAssertEqual(app.navigationBars["Search"].frame.height,
                        navigationBarFrame.height, accuracy: 1)
@@ -124,12 +120,12 @@ final class SearchUITests: SimpleScriptureUITestCase {
             withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
         ).tap()
         XCTAssertTrue(
-            app.buttons["MHCC"].waitForExistence(timeout: 5),
+            app.buttons["MHCC"].waitForExistence(timeout: 15),
             "The Search module menu did not open after scrolling."
         )
         dismissMenu()
         XCTAssertTrue(
-            app.buttons["MHCC"].waitForNonExistence(timeout: 5),
+            app.buttons["MHCC"].waitForNonExistence(timeout: 15),
             "The Search module menu did not close."
         )
 
@@ -145,18 +141,16 @@ final class SearchUITests: SimpleScriptureUITestCase {
         )
         XCTAssertEqual(field.value as? String, "beginning",
                        "Leaving Search changed the query.")
-        XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 5),
+        XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 15),
                       "Leaving Search dropped the results.")
 
-        app.tabBars.buttons["Search"].tap()
+        workspaceTab("Search").tap()
         XCTAssertTrue(
             waitForKeyboardFocus(field, true),
             "Reselecting the Search workspace did not focus the search field."
         )
 
-        guard let resultToCopy = results.allElementsBoundByIndex.first(
-            where: \.isHittable
-        ) else {
+        guard let resultToCopy = resultInTheClear else {
             XCTFail("No visible search result was available to long-press.")
             return
         }
@@ -165,11 +159,11 @@ final class SearchUITests: SimpleScriptureUITestCase {
 
         let copyVerse = app.buttons["Copy Verse"]
         XCTAssertTrue(
-            copyVerse.waitForExistence(timeout: 5),
+            copyVerse.waitForExistence(timeout: 15),
             "Long-pressing a search result did not show Copy Verse."
         )
         copyVerse.tap()
-        XCTAssertTrue(copyVerse.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(copyVerse.waitForNonExistence(timeout: 15))
     }
 
     /// Focusing the search field selects the query, so what is typed next
@@ -196,7 +190,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
         }
 
         submit()
-        app.tabBars.buttons["Search"].tap()
+        workspaceTab("Search").tap()
         XCTAssertTrue(waitForKeyboardFocus(field, true),
                       "Reselecting the Search workspace did not focus the search field.")
         app.typeText("light and darkness")
@@ -254,7 +248,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
         XCTAssertEqual(field.value as? String, "beginning",
                        "Dismissing the keyboard changed the query.")
 
-        app.tabBars.buttons["Search"].tap()
+        workspaceTab("Search").tap()
         XCTAssertTrue(
             waitForKeyboard(onScreen: true),
             "Reselecting the Search workspace did not bring the keyboard back."
@@ -321,7 +315,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
 
         // Exodus 3:22, "But every woman shall borrow of her neighbour".
         let result = app.buttons["search.result.Exodus 3:22"]
-        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
         result.tap()
         searchForSelection(pressing: strongsWordLink("pslink://strongsword/H07592"))
         XCTAssertTrue(app.buttons["search.result.Exodus 3:22"].waitForExistence(timeout: 15))
@@ -351,7 +345,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
                         .coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)),
                     withVelocity: .slow, thenHoldForDuration: 0.5
                 )
-            XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5),
+            XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 15),
                           "The drag selected nothing.")
         }
 
@@ -365,7 +359,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
         app.launch()
         select(to: "0430")
         let search = app.menuItems["Search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.waitForExistence(timeout: 15))
         search.tap()
         buildTheIndexIfAsked()
         let result = app.buttons["search.result.Genesis 1:1"]
@@ -390,10 +384,12 @@ final class SearchUITests: SimpleScriptureUITestCase {
         // start above it, where a press on the text itself would land.
         searchForSelection(pressing: app)
         XCTAssertTrue(
-            app.buttons["search.index-build"].waitForExistence(timeout: 5)
-                || app.staticTexts.matching(
-                    NSPredicate(format: "label ENDSWITH %@", "Results")
-                ).firstMatch.exists
+            waitUntil {
+                app.buttons["search.index-build"].exists
+                    || app.staticTexts.matching(
+                        NSPredicate(format: "label ENDSWITH %@", "Results")
+                    ).firstMatch.exists
+            }
         )
         if app.buttons["search.index-build"].exists {
             XCTAssertTrue(app.staticTexts["MHCC"].exists,
@@ -435,14 +431,17 @@ final class SearchUITests: SimpleScriptureUITestCase {
     /// Tattenai, is tagged nowhere and used to find nothing (issue #51).
     @MainActor
     func testAStrongsSearchListsVersesTheKJVDoesNotTag() throws {
-        relaunch(versePerLine: true, strongs: "strongsInvisiblePreference_KJV", arguments: [])
+        // Ezra 5 is shorter than an iPad's page at the usual size, and its verse 6
+        // could not be brought to the top.
+        relaunch(versePerLine: true, strongs: "strongsInvisiblePreference_KJV",
+                 size: isPad ? 32 : 18, arguments: [])
         _ = search(for: "H8674")
         turnOnStrongsSearch()
 
         XCTAssertTrue(app.staticTexts["4 Results"].waitForExistence(timeout: 15),
                       "H8674 does not list its four verses.")
         let row = app.buttons["search.result.Ezra 5:6"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "H8674 lists no Ezra 5:6.")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "H8674 lists no Ezra 5:6.")
         XCTAssertTrue(row.label.contains("The copy of the letter that Tatnai"), row.label)
         XCTAssertTrue(row.label.contains("Tattenai"),
                       "The row does not show the word it was found by: \"\(row.label)\".")
@@ -477,7 +476,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(app.staticTexts["First 1,000 Results"].waitForExistence(timeout: 15))
         XCTAssertEqual(app.searchFields["Search"].value as? String, "H853")
         let row = app.buttons["search.result.Genesis 1:7"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5),
+        XCTAssertTrue(row.waitForExistence(timeout: 15),
                       "The list leaves out the verse the word was tapped in.")
         XCTAssertTrue(row.label.contains("obj."), row.label)
     }
@@ -487,7 +486,8 @@ final class SearchUITests: SimpleScriptureUITestCase {
     /// Relaunches with the KJV's Strong's numbers showing, or, with `strongs`,
     /// as the display that key chooses.
     @MainActor
-    private func relaunch(versePerLine: Bool, strongs: String?, arguments: [String]) {
+    private func relaunch(versePerLine: Bool, strongs: String?, size: Int = 18,
+                          arguments: [String]) {
         app.terminate()
         for key in ["strongsUnderlinePreference_KJV", "strongsInvisiblePreference_KJV"] {
             app.launchArguments += ["-\(key)", key == strongs ? "YES" : "NO"]
@@ -498,7 +498,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
             "-footnotesPreference_KJV", "NO",
             "-vplPreference_KJV", versePerLine ? "YES" : "NO",
             "-fontNamePreference", "Georgia",
-            "-fontSizePreference", "18",
+            "-fontSizePreference", String(size),
         ] + arguments
         app.launch()
         XCTAssertTrue(
@@ -517,12 +517,12 @@ final class SearchUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 10))
         element.coordinate(withNormalizedOffset: point).withOffset(offset)
             .press(forDuration: 1)
-        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 5),
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 15),
                       "The long press selected nothing.")
         let search = app.menuItems["Search"]
         XCTAssertTrue(search.exists, "The edit menu has no Search.")
         search.tap()
-        XCTAssertTrue(app.searchFields["Search"].waitForExistence(timeout: 5),
+        XCTAssertTrue(app.searchFields["Search"].waitForExistence(timeout: 15),
                       "Search did not open.")
     }
 
@@ -530,7 +530,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
     @MainActor
     private func buildTheIndexIfAsked() {
         let buildIndex = app.buttons["search.index-build"]
-        guard buildIndex.waitForExistence(timeout: 2) else { return }
+        guard waitUntil(timeout: 2, { buildIndex.exists }) else { return }
         buildIndex.tap()
         XCTAssertTrue(
             app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".*Results?"))
@@ -545,11 +545,11 @@ final class SearchUITests: SimpleScriptureUITestCase {
     @MainActor
     private func turnOnStrongsSearch() {
         let options = app.buttons["search.options"]
-        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertTrue(options.waitForExistence(timeout: 15))
         options.tap()
         // A menu row exposes its label, not an identifier.
         let strongs = app.descendants(matching: .any)["Strong's Numbers"].firstMatch
-        XCTAssertTrue(strongs.waitForExistence(timeout: 5),
+        XCTAssertTrue(strongs.waitForExistence(timeout: 15),
                       "The search options offer no Strong's Numbers.")
         strongs.tap()
     }
@@ -564,7 +564,7 @@ final class SearchUITests: SimpleScriptureUITestCase {
         selectWorkspace("Search")
 
         let buildIndex = app.buttons["search.index-build"]
-        if buildIndex.waitForExistence(timeout: 2) {
+        if waitUntil(timeout: 2, { buildIndex.exists }) {
             buildIndex.tap()
             XCTAssertTrue(
                 app.staticTexts["Search Scripture"].waitForExistence(timeout: 60),
@@ -573,14 +573,29 @@ final class SearchUITests: SimpleScriptureUITestCase {
         }
 
         let wholeBible = app.segmentedControls["search.scope"].buttons["All"]
-        XCTAssertTrue(wholeBible.waitForExistence(timeout: 5))
+        XCTAssertTrue(wholeBible.waitForExistence(timeout: 15))
         wholeBible.tap()
 
         let field = app.searchFields["Search"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText(query)
         return field
+    }
+
+    /// The first result a finger can reach: clear of the bars over the list, and
+    /// of the header pinned under them.
+    ///
+    /// `isHittable` does not say so. It is true of a row that has scrolled up
+    /// under the search field, and a swipe that starts on that row starts on the
+    /// field: the field took the focus, and its keyboard covered the tabs
+    /// (issue #65, seen in a recording).
+    @MainActor
+    private var resultInTheClear: XCUIElement? {
+        let top = app.segmentedControls["search.scope"].frame.maxY + 40
+        return searchResults.allElementsBoundByIndex.first {
+            $0.frame.minY >= top && $0.isHittable
+        }
     }
 
     /// The rows of the Search result list.

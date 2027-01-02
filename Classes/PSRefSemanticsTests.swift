@@ -37,49 +37,6 @@ final class PSRefSemanticsTests: XCTestCase {
         ProcessInfo.processInfo.environment["PSREF_EXHAUSTIVE"] != nil
     }
 
-    private static var isCapturing: Bool {
-        ProcessInfo.processInfo.environment["PSORACLE_CAPTURE"] != nil
-    }
-
-    /// Derived from `#filePath`, so the tests read the committed fixtures rather
-    /// than the simulator sandbox.
-    private static func fixtureDir() -> URL {
-        if let override = ProcessInfo.processInfo.environment["PSORACLE_FIXTURE_DIR"] {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
-        let thisFile = URL(fileURLWithPath: #filePath)
-        let repoRoot = thisFile.deletingLastPathComponent().deletingLastPathComponent()
-        return repoRoot.appendingPathComponent("Tests/Fixtures", isDirectory: true)
-    }
-
-    private func checkFixture(_ name: String, actual: String) throws {
-        let dir = Self.fixtureDir()
-        let url = dir.appendingPathComponent(name)
-
-        if Self.isCapturing {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try actual.write(to: url, atomically: true, encoding: .utf8)
-            print("[refsem] captured \(name) (\(actual.utf8.count) bytes)")
-            return
-        }
-
-        guard let expected = try? String(contentsOf: url, encoding: .utf8) else {
-            throw XCTSkip("fixture \(name) not captured yet; run with PSORACLE_CAPTURE=1")
-        }
-        guard expected != actual else { return }
-
-        let e = Array(expected), a = Array(actual)
-        var i = 0
-        while i < min(e.count, a.count), e[i] == a[i] { i += 1 }
-        let lo = max(0, i - 80)
-        XCTFail("""
-            fixture \(name) does not match.
-              first difference at character \(i) (expected \(e.count) chars, got \(a.count))
-              expected: …\(String(e[lo..<min(e.count, i + 80)]))…
-              actual:   …\(String(a[lo..<min(a.count, i + 80)]))…
-            """)
-    }
-
     // MARK: - Fixtures under test
 
     private func resolver() throws -> PSBookOSISResolver {
@@ -115,11 +72,7 @@ final class PSRefSemanticsTests: XCTestCase {
     /// missing or malformed: this file IS the oracle, so an absent one means the
     /// gate is not running.
     private func oracle() throws -> (books: [OracleBook], transitions: [String: (next: String, prev: String)]) {
-        let url = Self.fixtureDir().appendingPathComponent("versification-KJV-oracle.txt")
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            XCTFail("versification-KJV-oracle.txt is missing — the Phase-4 oracle is gone")
-            throw XCTSkip("no oracle fixture")
-        }
+        let text = try TestFixtures.text("versification-KJV-oracle.txt")
 
         var books: [OracleBook] = []
         var transitions: [String: (next: String, prev: String)] = [:]

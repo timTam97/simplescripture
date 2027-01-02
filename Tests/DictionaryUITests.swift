@@ -18,7 +18,7 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
         // the KJV's words for it.
         assertRow("H1", reads: "father")
         choose("Grammar")
-        XCTAssertTrue(app.staticTexts["Verbs"].firstMatch.waitForExistence(timeout: 5),
+        XCTAssertTrue(app.staticTexts["Verbs"].firstMatch.waitForExistence(timeout: 15),
                       "The grammar codes are not under their parts of speech.")
         choose("Greek")
     }
@@ -35,7 +35,7 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
                        "The lists' switch is up while the search looks in all of them.")
         god.tap()
         assertPage("H430")
-        XCTAssertTrue(app.staticTexts["2,606 times in 2,249 verses"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["2,606 times in 2,249 verses"].waitForExistence(timeout: 15))
     }
 
     /// A link in an entry opens the entry it names on a page of its own, and Back
@@ -45,7 +45,7 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
         openTheDictionary()
         open("G26")
         let link = app.links["pslink://lexicon/StrongsRealGreek?key=00025"]
-        XCTAssertTrue(link.waitForExistence(timeout: 5), "G26's entry has no link to G25.")
+        XCTAssertTrue(link.waitForExistence(timeout: 15), "G26's entry has no link to G25.")
         link.tap()
         assertPage("G25")
 
@@ -71,26 +71,26 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
 
         open("H2617")
         let save = app.buttons["dictionary.save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.waitForExistence(timeout: 15))
         if save.label != "Save" { save.tap() }
         XCTAssertEqual(save.label, "Save")
         save.tap()
-        XCTAssertTrue(save.wait(for: \.label, toEqual: "Remove from Saved", timeout: 5))
+        XCTAssertTrue(save.wait(for: \.label, toEqual: "Remove from Saved", timeout: 15))
 
         showTheList()
         endTheSearch()
         choose("Saved and Recent")
         // Once as a word saved and once as one read.
         let rows = app.buttons.matching(identifier: "dictionary.row.H2617")
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
         XCTAssertEqual(rows.count, 2)
         clear.tap()
-        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 15))
         XCTAssertEqual(rows.count, 1, "Clearing the words read took the saved one too.")
 
         rows.firstMatch.swipeLeft()
         app.buttons["Remove from Saved"].firstMatch.tap()
-        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 15))
         choose("Greek")
     }
 
@@ -117,7 +117,7 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
             row("H2617").swipeUp()
             XCTAssertTrue(waitForKeyboard(onScreen: false), "A scroll left the keyboard up.")
         }
-        selectTab("Read")
+        selectWorkspace("Read")
 
         let marker = app.links["pslink://strongs/Hebrew/07225"]
         XCTAssertTrue(marker.waitForExistence(timeout: 20))
@@ -129,14 +129,14 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
 
         // Over the section Settings opens the Library on, which is Bookmarks here.
         assertPage("H7225")
-        XCTAssertTrue(open.waitForNonExistence(timeout: 5), "The popup stayed up.")
+        XCTAssertTrue(open.waitForNonExistence(timeout: 15), "The popup stayed up.")
         showTheList()
         let listed = row("H7225")
-        XCTAssertTrue(listed.waitForExistence(timeout: 5) && listed.isHittable,
+        XCTAssertTrue(listed.waitForExistence(timeout: 15) && listed.isHittable,
                       "The list behind the page is not at the word.")
         // The search is over. Its field had the keyboard again after Back.
         XCTAssertTrue(app.segmentedControls["dictionary.tab"].exists, "The search is still on.")
-        XCTAssertTrue(waitForKeyboardFocus(searchField, false), "The search field took the keyboard.")
+        XCTAssertTrue(waitForKeyboardFocus(dictionarySearchField, false), "The search field took the keyboard.")
     }
 
     /// Only as far as the search: a clone would build its index for the results,
@@ -150,36 +150,37 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
         for _ in 0..<6 where !findAll.isHittable { app.swipeUp() }
         findAll.tap()
 
-        let searched = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS %@", "H2617"),
-            object: app.searchFields.firstMatch
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                field.exists && (field.value as? String)?.contains("H2617") == true
+            },
+            "Search did not take the word's number."
         )
-        XCTAssertEqual(XCTWaiter().wait(for: [searched], timeout: 10), .completed,
-                       "Search did not take the word's number.")
     }
 
     // MARK: - Helpers
 
     @MainActor
     private func openTheDictionary() {
-        selectTab("Library")
+        selectWorkspace("Library")
         selectLibrarySection("Dictionary")
-        XCTAssertTrue(app.segmentedControls["dictionary.tab"].waitForExistence(timeout: 5),
+        XCTAssertTrue(app.segmentedControls["dictionary.tab"].waitForExistence(timeout: 15),
                       "The Dictionary has no switch between its lists.")
     }
 
     @MainActor
     private func choose(_ list: String) {
         let segment = app.segmentedControls["dictionary.tab"].buttons[list]
-        XCTAssertTrue(segment.waitForExistence(timeout: 5), "There is no \(list) list.")
+        XCTAssertTrue(segment.waitForExistence(timeout: 15), "There is no \(list) list.")
         segment.tap()
-        XCTAssertTrue(segment.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(segment.wait(for: \.isSelected, toEqual: true, timeout: 15))
     }
 
     @MainActor
     private func search(for query: String) {
-        let field = searchField
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let field = dictionarySearchField
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText(query)
     }
@@ -197,23 +198,17 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
     /// Goes back to the list on an iPhone. An iPad has it beside the page.
     @MainActor
     private func showTheList() {
-        let field = searchField
+        let field = dictionarySearchField
         guard !field.exists || !field.isHittable else { return }
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
     }
 
     @MainActor
     private func endTheSearch() {
         let ours = app.buttons["dictionary.search.clear"]
-        (ours.exists ? ours : searchField.buttons.firstMatch).tap()
-        XCTAssertTrue(app.segmentedControls["dictionary.tab"].waitForExistence(timeout: 5))
-    }
-
-    /// The system's on an iPhone, and one of the list's own on an iPad.
-    private var searchField: XCUIElement {
-        let ours = app.textFields["dictionary.search"]
-        return ours.exists ? ours : app.searchFields["Search Dictionary"]
+        (ours.exists ? ours : dictionarySearchField.buttons.firstMatch).tap()
+        XCTAssertTrue(app.segmentedControls["dictionary.tab"].waitForExistence(timeout: 15))
     }
 
     private func row(_ reference: String) -> XCUIElement {
@@ -223,7 +218,7 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
     @MainActor
     private func assertRow(_ reference: String, reads text: String) {
         let row = row(reference)
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "\(reference) is not in the list.")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "\(reference) is not in the list.")
         XCTAssertTrue(row.label.contains(text), "\(reference) reads \"\(row.label)\".")
     }
 
@@ -232,6 +227,6 @@ final class DictionaryUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(app.navigationBars[reference].waitForExistence(timeout: 10),
                       "\(reference)'s page did not open.")
         XCTAssertTrue(app.descendants(matching: .any)["dictionary.entry"].firstMatch
-            .waitForExistence(timeout: 5), "\(reference)'s page has no entry.")
+            .waitForExistence(timeout: 15), "\(reference)'s page has no entry.")
     }
 }

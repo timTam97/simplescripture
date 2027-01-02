@@ -34,7 +34,7 @@ private final class ExpressionCollector: @unchecked Sendable {
             },
             object: nil
         )
-        await testCase.fulfillment(of: [reached], timeout: 5)
+        await testCase.fulfillment(of: [reached], timeout: 30)
     }
 }
 
@@ -1716,7 +1716,7 @@ final class AppStateStoresTests: XCTestCase {
             resetModuleSelections: {}
         )
         XCTAssertTrue(coordinator.resetPreferences())
-        wait(for: [handled], timeout: 5)
+        wait(for: [handled], timeout: 30)
 
         XCTAssertEqual(settings.fontName, AppConstants.defaultFontName)
         XCTAssertEqual(settings.fontSize, 20)
@@ -2190,7 +2190,7 @@ final class AppStateStoresTests: XCTestCase {
                 restoring: nil
             )
             model.startIndexBuild()
-            await fulfillment(of: [buildStarted], timeout: 2)
+            await fulfillment(of: [buildStarted], timeout: 30)
 
             // Only the last one asked for counts.
             for other in others { model.startTextQuery("law", module: other) }
@@ -2336,7 +2336,7 @@ final class AppStateStoresTests: XCTestCase {
         )
 
         model.startIndexBuild()
-        await fulfillment(of: [buildStarted], timeout: 2)
+        await fulfillment(of: [buildStarted], timeout: 30)
         model.selectModule(mhcc)
         coordinator.refresh(module: "MHCC")
 
@@ -2345,7 +2345,7 @@ final class AppStateStoresTests: XCTestCase {
         XCTAssertEqual(startedModules, ["KJV"])
 
         releaseBuild.signal()
-        await fulfillment(of: [buildFinished], timeout: 2)
+        await fulfillment(of: [buildFinished], timeout: 30)
 
         XCTAssertEqual(finishedModules, ["KJV"])
         XCTAssertEqual(coordinator.state, .ready)
@@ -2373,7 +2373,7 @@ final class AppStateStoresTests: XCTestCase {
 
         coordinator.refresh(module: "KJV")
         coordinator.build(module: "KJV")
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 30)
 
         XCTAssertEqual(coordinator.state, .ready)
         XCTAssertTrue(states.contains(.building(progress: 0)))
@@ -2431,7 +2431,7 @@ final class AppStateStoresTests: XCTestCase {
         model.query = "first"
         model.query = "second"
 
-        await fulfillment(of: [newestSearchCompleted], timeout: 2)
+        await fulfillment(of: [newestSearchCompleted], timeout: 30)
         try? await Task.sleep(for: .milliseconds(250))
 
         XCTAssertEqual(model.results.map(\.reference), ["John 3:16"])
@@ -3778,7 +3778,7 @@ final class AppStateStoresTests: XCTestCase {
         manager.performPendingBuild(cancellationRequested: { false }) { _, _ in
             backgroundFinished.fulfill()
         }
-        await fulfillment(of: [backgroundStarted], timeout: 2)
+        await fulfillment(of: [backgroundStarted], timeout: 30)
 
         // An activation while it is still running leaves the engine alone.
         model.indexMayHaveChanged()
@@ -3794,7 +3794,7 @@ final class AppStateStoresTests: XCTestCase {
         // build prompt stays up over it — the gap `indexMayHaveChanged`
         // documents and leaves.
         releaseBackground.signal()
-        await fulfillment(of: [backgroundFinished], timeout: 2)
+        await fulfillment(of: [backgroundFinished], timeout: 30)
         fresh = true
         XCTAssertEqual(model.indexCoordinator.state, .unavailable)
         XCTAssertTrue(collector.snapshot().isEmpty)
@@ -3893,7 +3893,7 @@ final class AppStateStoresTests: XCTestCase {
             completed.fulfill()
         }
 
-        wait(for: [completed], timeout: 2)
+        wait(for: [completed], timeout: 30)
         XCTAssertEqual(builtModules, ["KJV"])
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule)
@@ -3967,7 +3967,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertFalse(shouldRetry)
             backgroundFinished.fulfill()
         }
-        await fulfillment(of: [backgroundStarted], timeout: 2)
+        await fulfillment(of: [backgroundStarted], timeout: 30)
 
         coordinator.build(module: "KJV")
         try? await Task.sleep(for: .milliseconds(100))
@@ -4020,7 +4020,7 @@ final class AppStateStoresTests: XCTestCase {
                 )
                 done.fulfill()
             }
-            wait(for: [done], timeout: 5)
+            wait(for: [done], timeout: 30)
             XCTAssertEqual(
                 defaults.string(forKey: Defaults.pendingSearchIndexModule),
                 "KJV",
@@ -4035,7 +4035,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertFalse(shouldRetry)
             exhausted.fulfill()
         }
-        wait(for: [exhausted], timeout: 5)
+        wait(for: [exhausted], timeout: 30)
 
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule),
@@ -4085,7 +4085,7 @@ final class AppStateStoresTests: XCTestCase {
             )
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule),
@@ -4124,7 +4124,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertTrue(shouldRetry, "expired work must be resubmitted")
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertEqual(
             defaults.string(forKey: Defaults.pendingSearchIndexModule), "KJV"
@@ -4188,7 +4188,7 @@ final class AppStateStoresTests: XCTestCase {
             )
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertNil(
             defaults.string(forKey: Defaults.pendingSearchIndexModule),
@@ -4243,7 +4243,7 @@ final class AppStateStoresTests: XCTestCase {
             XCTAssertFalse(shouldRetry)
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
 
         XCTAssertEqual(
             defaults.string(forKey: Defaults.pendingSearchIndexModule), "KJV",
@@ -4323,12 +4323,12 @@ final class AppStateStoresTests: XCTestCase {
         }
 
         coordinator.build(module: "KJV")
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: 30)
         coordinator.cancel()
         XCTAssertEqual(coordinator.state, .cancelling)
 
         release.signal()
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed], timeout: 30)
 
         return (coordinator.state, success, cancelled)
     }
@@ -4669,7 +4669,7 @@ final class AppStateStoresTests: XCTestCase {
             object: nil
         )
         settings.fontName = "Gentium Plus"
-        wait(for: [redisplayed], timeout: 2)
+        wait(for: [redisplayed], timeout: 30)
         XCTAssertEqual(
             defaults.string(forKey: Defaults.fontNamePreference),
             "Gentium Plus"
@@ -5031,6 +5031,76 @@ final class AppStateStoresTests: XCTestCase {
                                     width: window.bounds.width, height: window.bounds.height * 0.3)
                 XCTAssertGreaterThan(try inkShare(of: picture, in: middle), 0.02,
                                      "Nothing is drawn at step \(step).")
+            }
+        }
+    }
+
+    /// A chapter SwiftUI has shifted sideways is put back where it was, and the place
+    /// it was shifted to is not saved (`gutterChanged`).
+    ///
+    /// In the real scroll view, moved as SwiftUI moves it when it uses a restored
+    /// offset a second time: to that offset with neither inset, in one step. SwiftUI
+    /// does it only now and then, at a launch on a slow machine. Both with the offset
+    /// still in the position and with it taken out, and with a size change under way,
+    /// which has the chapter put back as it ends.
+    @MainActor
+    func testAChapterShiftedSidewaysIsPutBack() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        try withPreservedPanePositionKeys { _, _ in
+            for (isHeld, isResizing) in [(false, false), (true, false), (false, true)] {
+                let pane = ReaderPaneModel(mode: .bible)
+                pane.versePerLine = false
+                pane.textStyle = ChapterTextRenderer.Style(
+                    fontName: "Georgia", fontSize: 28, lineSpacingMultiple: 1.4
+                )
+                // A paragraph a verse.
+                pane.document = ChapterDocument(verses: (1...120).map {
+                    ChapterVerse(number: $0, runs: [InlineRun(
+                        text: "\u{00B6}In the beginning God created the heaven and the "
+                            + "earth, and so on and so forth for a while."
+                    )])
+                })
+                let window = UIWindow(windowScene: scene)
+                window.rootViewController = UIHostingController(
+                    rootView: ChapterTextView(pane: pane)
+                )
+                window.isHidden = false
+                defer { window.isHidden = true }
+                func scrollView(in view: UIView) -> UIScrollView? {
+                    if let view = view as? UIScrollView { return view }
+                    return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+                }
+                func settle() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
+                settle()
+                let scroll = try XCTUnwrap(scrollView(in: window))
+                let inset = scroll.adjustedContentInset
+                XCTAssertGreaterThan(min(inset.top, inset.left), 8, "There is no inset to lose.")
+
+                pane.scrollPosition.scrollTo(y: 700)
+                settle()
+                if isHeld {
+                    pane.scrollPosition.scrollTo(y: 700)
+                    settle()
+                }
+                XCTAssertEqual(pane.scrollPosition.y, isHeld ? 700 : nil)
+                let place = CGPoint(x: -inset.left, y: 700 - inset.top)
+                XCTAssertEqual(scroll.contentOffset, place)
+                let saved = UserDefaults.standard.string(forKey: "bibleScrollPosition")
+                XCTAssertEqual(saved, "700")
+
+                if isResizing { pane.prepareForSizeChange() }
+                scroll.contentOffset = CGPoint(x: 0, y: 700)
+                settle()
+                if isResizing { pane.restoreAfterSizeChange(widthChanged: false) }
+                settle()
+                let what = "offset held: \(isHeld), resizing: \(isResizing)"
+                XCTAssertEqual(scroll.contentOffset.x, place.x, accuracy: 0.5, what)
+                XCTAssertEqual(scroll.contentOffset.y, place.y, accuracy: 2, what)
+                XCTAssertEqual(UserDefaults.standard.string(forKey: "bibleScrollPosition"),
+                               saved, what)
+                XCTAssertNil(pane.scrollPosition.y, "It can be used again: \(what)")
             }
         }
     }
@@ -8581,7 +8651,7 @@ final class AppStateStoresTests: XCTestCase {
             ) { _ in handled.fulfill() }
             defer { NotificationCenter.default.removeObserver(probe) }
             NotificationCenter.default.post(name: .appStateDidReset, object: nil)
-            wait(for: [handled], timeout: 5)
+            wait(for: [handled], timeout: 30)
 
             XCTAssertEqual(workspace.bible.searchHighlightTerms, [],
                            "The highlight followed a reset to Genesis 1.")

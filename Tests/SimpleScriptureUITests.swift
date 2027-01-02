@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// What every UI test shares: the launch in `setUpWithError` and the helpers
 /// that drive the four workspaces — Read, Search, Library, Settings:
@@ -70,14 +71,88 @@ class SimpleScriptureUITestCase: XCTestCase {
 
     // MARK: - Helpers shared by the test classes
 
-    /// Relaunches into the Bible with the KJV's markers off, at 18 pt, in the
-    /// given layout and with Headings on or off.
+    /// Waits for `condition`, and says whether it came to hold.
+    ///
+    /// Use this and not an `XCTNSPredicateExpectation`, which has timed out once
+    /// its deadline has passed, though the look it was in the middle of finds the
+    /// condition true. One look takes a moment here and up to 30 s on Xcode Cloud,
+    /// where five simulators share a machine: there, tests failed saying that a
+    /// row starting at y 86 was not at the top of a page starting at y 86 (build
+    /// 50, 2026-12-30). So a look counts however long it takes, and there are at
+    /// least three of them.
+    @MainActor
+    func waitUntil(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var looks = 0
+        while true {
+            if condition() { return true }
+            looks += 1
+            if looks >= 3, Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+    }
+
+    /// The Dictionary's search field. Where an iPad has its list and its page side
+    /// by side the list has a field of its own, and not the system's.
+    @MainActor
+    var dictionarySearchField: XCUIElement {
+        let ours = app.textFields["dictionary.search"]
+        return ours.exists ? ours : app.searchFields["Search Dictionary"]
+    }
+
+    /// Where the page ends, for what has to be on the screen: at an iPhone's tab
+    /// bar, and at the foot of an iPad, whose tabs are at the top.
+    @MainActor
+    var footOfThePage: CGFloat {
+        isPad ? app.frame.maxY : workspaceTab("Read").frame.minY
+    }
+
+    /// Skips a test on an iPad, for what only an iPhone's layout can show. A skip
+    /// asserts nothing, so the number of them is in CLAUDE.md.
+    func skipOnAnIPad(_ reason: String) throws {
+        try XCTSkipIf(isPad, "For an iPhone: " + reason)
+    }
+
+    /// Goes to the Home Screen and comes back.
+    ///
+    /// That the app was left is judged by the Home Screen's icons as well as by
+    /// `app.state`. On Xcode Cloud XCTest had not noticed the app go to the
+    /// background 10 s after it did, with the Home Screen up all that time in the
+    /// recording (build 50, 2026-12-30). The icons are not in the hierarchy while
+    /// the app is up. By `exists`: the first is not hittable on an iPhone's Home
+    /// Screen either (MEASURED, iOS 27.3).
+    @MainActor
+    func leaveTheAppAndComeBack() {
+        let icon = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            .icons.firstMatch
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                app.state != .runningForeground || icon.exists
+            },
+            "The Home button did not leave SimpleScripture."
+        )
+        // For the app to finish what it does on its way out.
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(
+            app.wait(for: .runningForeground, timeout: 20),
+            "SimpleScripture did not come back to the foreground."
+        )
+    }
+
+    /// Relaunches into the Bible with the KJV's markers off, in the given layout
+    /// and with Headings on or off.
+    ///
+    /// At 18 pt, or on an iPad at `sizeOnAnIPad`, for a test that needs a chapter
+    /// to go on past the page: a verse nearer the chapter's end than that cannot be
+    /// brought to the top, and most of Genesis 1 fits on an iPad's page at 18.
     ///
     /// The layout and the toggles are launch arguments: nothing that uses this
     /// changes them, and an argument writes nothing.
     @MainActor
     func relaunchWithMarkersOff(
-        _ arguments: [String], versePerLine: Bool, headings: Bool
+        _ arguments: [String], versePerLine: Bool, headings: Bool, sizeOnAnIPad: Int = 18
     ) {
         app.terminate()
         app.launchArguments = arguments + [
@@ -86,7 +161,7 @@ class SimpleScriptureUITestCase: XCTestCase {
             "-footnotesPreference_KJV", "NO",
             "-headingsPreference_KJV", headings ? "YES" : "NO",
             "-vplPreference_KJV", versePerLine ? "YES" : "NO",
-            "-fontSizePreference", "18",
+            "-fontSizePreference", String(isPad ? sizeOnAnIPad : 18),
         ]
         app.launch()
         // A launch always starts in the Read workspace, in the Bible.
@@ -104,15 +179,15 @@ class SimpleScriptureUITestCase: XCTestCase {
         let firstVerse = app.staticTexts.containing(
             .link, identifier: "pslink://versemenu/1"
         ).firstMatch
-        XCTAssertTrue(firstVerse.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstVerse.waitForExistence(timeout: 15))
         let isVersePerLine = !firstVerse.links["pslink://versemenu/2"].exists
         if isVersePerLine != enabled {
             openReadingOverflowMenu()
             let toggle = app.buttons["Verse Per Line"]
-            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertTrue(toggle.waitForExistence(timeout: 15))
             toggle.tap()
         }
-        XCTAssertTrue(firstVerse.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstVerse.waitForExistence(timeout: 15))
         XCTAssertEqual(!firstVerse.links["pslink://versemenu/2"].exists, enabled)
     }
 
@@ -159,14 +234,25 @@ class SimpleScriptureUITestCase: XCTestCase {
     ) {
         app.buttons["reading.reference-picker"].tap()
         let bookList = app.navigationBars["Select Book"]
-        XCTAssertTrue(bookList.waitForExistence(timeout: 5))
+        XCTAssertTrue(bookList.waitForExistence(timeout: 15))
         let genesis = app.buttons["reference.book.Gen"]
         func genesisIsInTheClear() -> Bool {
             genesis.exists && genesis.frame.minY >= bookList.frame.maxY
         }
         var inTheClear = genesisIsInTheClear()
+        // Inside the picker: an iPad's is a popover, and a touch beside it closes it.
+        func inTheList(_ fraction: CGFloat) -> XCUICoordinate {
+            let bar = bookList.frame
+            let foot = isPad ? bar.maxY + 500 : app.frame.maxY
+            return app.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: bar.midX, dy: bar.maxY + (foot - bar.maxY) * fraction)
+            )
+        }
         for _ in 0..<8 where !inTheClear {
-            app.swipeDown(velocity: .fast)
+            inTheList(0.2).press(
+                forDuration: 0.05, thenDragTo: inTheList(0.8),
+                withVelocity: .fast, thenHoldForDuration: 0
+            )
             inTheClear = genesisIsInTheClear()
         }
         XCTAssertTrue(inTheClear,
@@ -178,10 +264,8 @@ class SimpleScriptureUITestCase: XCTestCase {
         }
         var inReach = bookID == "Gen" || bookIsInReach()
         for _ in 0..<12 where !inReach {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-            start.press(
-                forDuration: 0.05, thenDragTo: end,
+            inTheList(0.7).press(
+                forDuration: 0.05, thenDragTo: inTheList(0.25),
                 withVelocity: .slow, thenHoldForDuration: 0.5
             )
             inReach = bookIsInReach()
@@ -190,16 +274,16 @@ class SimpleScriptureUITestCase: XCTestCase {
                       "Scrolling the book list did not bring \(bookName) into reach.")
         book.tap()
         let chapterButton = app.buttons["reference.chapter.\(chapter)"]
-        XCTAssertTrue(chapterButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(chapterButton.waitForExistence(timeout: 15))
         chapterButton.tap()
         let verse = app.buttons["reference.verse.\(verseNumber)"]
-        XCTAssertTrue(verse.waitForExistence(timeout: 5))
+        XCTAssertTrue(verse.waitForExistence(timeout: 15))
         verse.tap()
         // The bar of the verse page itself. The picker is one navigation stack
         // whose bar takes the page's title, so by now "Select Book" is two pushes
         // gone and waiting for it to go waits for nothing.
         XCTAssertTrue(
-            app.navigationBars["\(bookName) \(chapter)"].waitForNonExistence(timeout: 5),
+            app.navigationBars["\(bookName) \(chapter)"].waitForNonExistence(timeout: 15),
             "Choosing a verse did not close the reference picker."
         )
     }
@@ -224,7 +308,7 @@ class SimpleScriptureUITestCase: XCTestCase {
     func dragTheReaderUp(times: Int) {
         let reader = app.descendants(matching: .any)
             .matching(identifier: "reading.chapter-content").firstMatch
-        XCTAssertTrue(reader.waitForExistence(timeout: 5))
+        XCTAssertTrue(reader.waitForExistence(timeout: 15))
         for _ in 0..<times {
             let start = reader.coordinate(
                 withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)
@@ -244,7 +328,7 @@ class SimpleScriptureUITestCase: XCTestCase {
     func openReadingOverflowMenu() {
         let overflow = readingOverflowButton
         XCTAssertTrue(
-            overflow.waitForExistence(timeout: 5),
+            overflow.waitForExistence(timeout: 15),
             "Could not find the reading toolbar's overflow menu."
         )
         overflow.tap()
@@ -260,34 +344,34 @@ class SimpleScriptureUITestCase: XCTestCase {
         ).tap()
     }
 
-    /// Selects a workspace by its LABEL, not an identifier.
+    /// A workspace's tab, by its LABEL, not an identifier.
     ///
     /// `Tab`'s `accessibilityIdentifier` does not reach the tab-bar button —
     /// verified in the iOS 27 hierarchy, where the four buttons carry only their
     /// localized labels. Note the on-screen order is Read, Library, Settings,
     /// Search: `TabRole.search` moves Search to the trailing position regardless of
     /// where it is declared.
+    ///
+    /// An iPad's tabs are in the row at the top, which is not one of
+    /// `app.tabBars`.
+    @MainActor
+    func workspaceTab(_ label: String) -> XCUIElement {
+        isPad ? app.buttons[label].firstMatch : app.tabBars.buttons[label]
+    }
+
+    var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// Selects a workspace by its tab, on an iPhone and on an iPad.
     @MainActor
     func selectWorkspace(_ label: String) {
-        let tab = app.tabBars.buttons[label]
+        let tab = workspaceTab(label)
         XCTAssertTrue(
-            tab.waitForExistence(timeout: 5),
+            tab.waitForExistence(timeout: 15),
             "Missing workspace \(label)"
         )
         tab.tap()
-        XCTAssertTrue(tab.isSelected, "Workspace \(label) was not selected")
-    }
-
-    /// `selectWorkspace` for the classes that run on an iPad as well, whose tabs
-    /// are in the row at the top and not in a tab bar.
-    @MainActor
-    func selectTab(_ label: String) {
-        let inTheTabBar = app.tabBars.buttons[label]
-        let tab = inTheTabBar.exists ? inTheTabBar : app.buttons[label].firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), "There is no \(label) tab.")
-        tab.tap()
-        XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 5),
-                      "\(label) was not selected.")
+        XCTAssertTrue(waitUntil { tab.isSelected },
+                      "Workspace \(label) was not selected")
     }
 
     @MainActor
@@ -297,7 +381,7 @@ class SimpleScriptureUITestCase: XCTestCase {
     ) {
         for label in ["Read", "Library", "Settings", "Search"] {
             XCTAssertTrue(
-                app.tabBars.buttons[label].isHittable,
+                workspaceTab(label).isHittable,
                 "Workspace \(label) was hidden or minimised.",
                 file: file,
                 line: line
@@ -311,13 +395,13 @@ class SimpleScriptureUITestCase: XCTestCase {
     func selectReadingMode(_ label: String) {
         let control = app.buttons["reading.mode"]
         XCTAssertTrue(
-            control.waitForExistence(timeout: 5),
+            control.waitForExistence(timeout: 15),
             "Missing the reading-mode control"
         )
         control.tap()
         let option = app.buttons[label].firstMatch
         XCTAssertTrue(
-            option.waitForExistence(timeout: 5),
+            option.waitForExistence(timeout: 15),
             "Missing reading mode \(label)"
         )
         option.tap()
@@ -329,13 +413,13 @@ class SimpleScriptureUITestCase: XCTestCase {
     func selectLibrarySection(_ label: String) {
         let control = app.buttons["library.section"]
         XCTAssertTrue(
-            control.waitForExistence(timeout: 5),
+            control.waitForExistence(timeout: 15),
             "Missing the library section control"
         )
         control.tap()
         let option = app.buttons[label].firstMatch
         XCTAssertTrue(
-            option.waitForExistence(timeout: 5),
+            option.waitForExistence(timeout: 15),
             "Missing library section \(label)"
         )
         option.tap()
@@ -396,7 +480,7 @@ class SimpleScriptureUITestCase: XCTestCase {
     func createFolder(named name: String, colour: String? = nil) {
         app.buttons["bookmarks.add-folder"].tap()
         let field = app.textFields["bookmarks.folder-name"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText(name)
 
@@ -413,13 +497,13 @@ class SimpleScriptureUITestCase: XCTestCase {
 
         if let colour {
             let swatch = app.buttons[colour]
-            XCTAssertTrue(swatch.waitForExistence(timeout: 5),
+            XCTAssertTrue(swatch.waitForExistence(timeout: 15),
                           "The folder editor offers no \(colour).")
             swatch.tap()
         }
         app.buttons["bookmarks.folder-save"].tap()
         XCTAssertTrue(
-            app.buttons[name].waitForExistence(timeout: 5),
+            app.buttons[name].waitForExistence(timeout: 15),
             "The folder was not created as \"\(name)\" — check for a truncated "
                 + "name in PSBookmarks.plist."
         )
@@ -447,7 +531,7 @@ class SimpleScriptureUITestCase: XCTestCase {
             let confirmation = app.buttons["Delete"].firstMatch
             guard confirmation.waitForExistence(timeout: 2) else { return }
             confirmation.tap()
-            _ = row.waitForNonExistence(timeout: 5)
+            _ = row.waitForNonExistence(timeout: 15)
         }
     }
 
@@ -461,15 +545,11 @@ class SimpleScriptureUITestCase: XCTestCase {
     func waitForKeyboardFocus(
         _ element: XCUIElement, _ focused: Bool, timeout: TimeInterval = 5
     ) -> Bool {
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                guard element.exists else { return false }
-                let hasFocus = element.value(forKey: "hasKeyboardFocus") as? Bool
-                return hasFocus == focused
-            },
-            object: nil
-        )
-        return XCTWaiter().wait(for: [settled], timeout: timeout) == .completed
+        waitUntil(timeout: timeout) {
+            guard element.exists else { return false }
+            let hasFocus = element.value(forKey: "hasKeyboardFocus") as? Bool
+            return hasFocus == focused
+        }
     }
 
     /// Waits for the software keyboard to be on screen, or to be off it.
@@ -487,15 +567,11 @@ class SimpleScriptureUITestCase: XCTestCase {
     ) -> Bool {
         let keyboard = app.keyboards.firstMatch
         let screenBottom = app.windows.firstMatch.frame.maxY
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                let isOnScreen = keyboard.exists
-                    && keyboard.frame.minY < screenBottom - 1
-                return isOnScreen == onScreen
-            },
-            object: nil
-        )
-        return XCTWaiter().wait(for: [settled], timeout: timeout) == .completed
+        return waitUntil(timeout: timeout) {
+            let isOnScreen = keyboard.exists
+                && keyboard.frame.minY < screenBottom - 1
+            return isOnScreen == onScreen
+        }
     }
 
     /// Turns the device and waits for the reader to have turned with it.
@@ -504,18 +580,14 @@ class SimpleScriptureUITestCase: XCTestCase {
         XCUIDevice.shared.orientation = orientation
         let reader = app.descendants(matching: .any)
             .matching(identifier: "reading.chapter-content").firstMatch
-        let turned = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
                 guard reader.exists else { return false }
                 let frame = reader.frame
                 return orientation.isLandscape
                     ? frame.width > frame.height
                     : frame.height > frame.width
             },
-            object: nil
-        )
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [turned], timeout: 10), .completed,
             "The reader did not turn with the device."
         )
     }

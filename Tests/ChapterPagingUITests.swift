@@ -42,7 +42,8 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
             "-morphPreference_KJV", "NO",
             "-footnotesPreference_KJV", "NO",
             "-vplPreference_KJV", "NO",
-            "-fontSizePreference", "18",
+            // Large enough on an iPad for a chapter to be longer than its page.
+            "-fontSizePreference", isPad ? "32" : "18",
         ]
         app.launch()
         selectWorkspace("Read")
@@ -51,7 +52,7 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
 
         let reader = app.descendants(matching: .any)
             .matching(identifier: "reading.chapter-content").firstMatch
-        XCTAssertTrue(reader.waitForExistence(timeout: 5))
+        XCTAssertTrue(reader.waitForExistence(timeout: 15))
         let reference = app.buttons["reading.reference-picker"]
         let openings = [
             1: "In the beginning God created",
@@ -66,7 +67,7 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
         }
 
         func assertChapter(_ chapter: Int, after action: String) {
-            XCTAssertTrue(opening(chapter).waitForExistence(timeout: 5),
+            XCTAssertTrue(opening(chapter).waitForExistence(timeout: 15),
                           "Genesis \(chapter) is not showing after \(action).")
             for other in openings.keys where other != chapter {
                 XCTAssertFalse(opening(other).exists,
@@ -83,21 +84,17 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
         app.buttons["reading.next-chapter"].tap()
         assertChapter(2, after: "the chevron")
         let verse1 = app.links["pslink://versemenu/1"]
-        XCTAssertTrue(verse1.waitForExistence(timeout: 5))
+        XCTAssertTrue(verse1.waitForExistence(timeout: 15))
         let landing = verse1.frame.origin
 
         func assertLandsAtTheTop(after action: String) {
-            let landed = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
-                    guard verse1.exists else { return false }
-                    let origin = verse1.frame.origin
-                    return abs(origin.x - landing.x) <= 1 && abs(origin.y - landing.y) <= 1
-                },
-                object: nil
-            )
-            let outcome = XCTWaiter().wait(for: [landed], timeout: 5)
+            let outcome = waitUntil {
+                guard verse1.exists else { return false }
+                let origin = verse1.frame.origin
+                return abs(origin.x - landing.x) <= 1 && abs(origin.y - landing.y) <= 1
+            }
             let rest = verse1.exists ? "\(verse1.frame.origin)" : "off screen"
-            XCTAssertEqual(outcome, .completed,
+            XCTAssertTrue(outcome,
                            "Verse 1 came to rest at \(rest) after \(action); "
                                + "a page lands it at \(landing).")
         }
@@ -121,13 +118,9 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
         let chapterReference = reference.label
         let verseBeforeScrolling = try XCTUnwrap(reference.value as? String)
         reader.swipeUp()
-        let scrolled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                (reference.value as? String) != verseBeforeScrolling
-            },
-            object: nil
-        )
-        wait(for: [scrolled], timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            (reference.value as? String) != verseBeforeScrolling
+        })
         XCTAssertEqual(reference.label, chapterReference,
                        "Scrolling the reader vertically changed the chapter.")
         XCTAssertFalse(opening(1).exists)
@@ -170,7 +163,7 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
 
         let reader = app.descendants(matching: .any)
             .matching(identifier: "reading.chapter-content").firstMatch
-        XCTAssertTrue(reader.waitForExistence(timeout: 5))
+        XCTAssertTrue(reader.waitForExistence(timeout: 15))
         let openings = [
             1: "In the beginning God created",
             2: "Thus the heavens and the earth",
@@ -185,7 +178,7 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
             let opening = app.staticTexts.containing(
                 NSPredicate(format: "label CONTAINS %@", openings[chapter]!)
             ).firstMatch
-            XCTAssertTrue(opening.waitForExistence(timeout: 5))
+            XCTAssertTrue(opening.waitForExistence(timeout: 15))
             let attachment = XCTAttachment(screenshot: app.screenshot())
             attachment.name = "Genesis \(chapter), VPL \(currentVersePerLine)"
             attachment.lifetime = .keepAlways
@@ -222,7 +215,7 @@ final class ChapterPagingUITests: SimpleScriptureUITestCase {
             // Replacing the row stack must preserve verse-ID scrolling.
             selectGenesisChapter(3, verse: 10)
             let verse = app.links["pslink://versemenu/10"]
-            XCTAssertTrue(verse.waitForExistence(timeout: 5))
+            XCTAssertTrue(verse.waitForExistence(timeout: 15))
             XCTAssertTrue(verse.isHittable)
             selectGenesisChapter(3)
             setVersePerLine(false)

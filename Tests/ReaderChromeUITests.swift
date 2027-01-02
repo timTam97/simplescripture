@@ -9,14 +9,14 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
     func testAllFourWorkspacesAreReachable() throws {
         XCTAssertTrue(
             app.descendants(matching: .any)["reading.chapter-content"]
-                .waitForExistence(timeout: 5)
+                .waitForExistence(timeout: 15)
         )
         XCTAssertTrue(app.buttons["reading.previous-chapter"].exists)
         XCTAssertTrue(app.buttons["reading.next-chapter"].exists)
         XCTAssertFalse(app.buttons["reading.focus-mode"].exists)
 
         selectWorkspace("Search")
-        XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["search.module-menu"].exists)
         XCTAssertTrue(app.buttons["search.options"].exists)
         XCTAssertTrue(app.segmentedControls["search.scope"].exists)
@@ -25,13 +25,13 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         // The Library sections set no `navigationTitle`: the `library.section`
         // menu sits in the principal slot and names the active section itself.
         XCTAssertTrue(
-            app.buttons["library.section"].waitForExistence(timeout: 5)
+            app.buttons["library.section"].waitForExistence(timeout: 15)
         )
         XCTAssertTrue(app.buttons["bookmarks.add-folder"].exists)
 
         selectWorkspace("Settings")
         XCTAssertTrue(
-            app.navigationBars["Preferences"].waitForExistence(timeout: 5)
+            app.navigationBars["Preferences"].waitForExistence(timeout: 15)
         )
         XCTAssertTrue(app.sliders["settings.font-size"].exists)
         XCTAssertTrue(app.buttons["settings.font"].exists)
@@ -54,7 +54,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         selectGenesisChapter(1)
         let bibleVerse = app.links["pslink://versemenu/1"]
         XCTAssertTrue(
-            bibleVerse.waitForExistence(timeout: 5),
+            bibleVerse.waitForExistence(timeout: 15),
             "The Bible pane does not show Genesis 1."
         )
 
@@ -64,7 +64,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
                         "The first verse of the Bible gives us")
         ).firstMatch
         XCTAssertTrue(
-            commentary.waitForExistence(timeout: 5),
+            commentary.waitForExistence(timeout: 15),
             "The commentary pane does not show MHCC on Genesis 1."
         )
         XCTAssertFalse(
@@ -74,7 +74,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
 
         selectReadingMode("Bible")
         XCTAssertTrue(
-            bibleVerse.waitForExistence(timeout: 5),
+            bibleVerse.waitForExistence(timeout: 15),
             "The Bible pane did not come back with Genesis 1."
         )
         XCTAssertFalse(
@@ -124,7 +124,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         let navigationBarBottom = app.navigationBars.firstMatch.frame.maxY
         let firstVerse = app.links["pslink://versemenu/1"]
         XCTAssertTrue(
-            firstVerse.waitForExistence(timeout: 5),
+            firstVerse.waitForExistence(timeout: 15),
             "Genesis 1 shows no verse 1 link"
         )
         XCTAssertGreaterThanOrEqual(
@@ -145,14 +145,18 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
     func testOnlyTheStatusBarBlursTheChapter() throws {
         selectGenesisChapter(1)
         let bar = app.navigationBars.firstMatch.frame
-        let modeSwitch = app.descendants(matching: .any)["reading.mode"].firstMatch.frame
-        let previous = app.descendants(matching: .any)["reading.previous-chapter"]
-            .firstMatch.frame
+        // The gap between two buttons: after the book switch, or on an iPad, whose
+        // reference stands against it, after the tabs.
+        let left = isPad ? workspaceTab("Search") : app.buttons["reading.mode"]
+        let right = app.buttons[isPad ? "reading.fullscreen" : "reading.previous-chapter"]
+        let gap = (from: left.frame.maxX, to: right.frame.minX)
         let width = app.windows.firstMatch.frame.width
-        // Clear of the glass, whose edges bend and shade what is behind them.
+        // Clear of the glass, whose edges bend and shade what is behind them, and
+        // which reaches further past an iPad's last tab than past a button.
+        let clearance: CGFloat = isPad ? 24 : 12
         let betweenTheButtons = CGRect(
-            x: modeSwitch.maxX + 12, y: bar.minY + 2,
-            width: previous.minX - modeSwitch.maxX - 24, height: bar.height - 4
+            x: gap.from + clearance, y: bar.minY + 2,
+            width: gap.to - gap.from - 2 * clearance, height: bar.height - 4
         )
         XCTAssertGreaterThan(betweenTheButtons.width, 20, "The buttons leave no gap to look in.")
 
@@ -160,11 +164,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         for _ in 0..<3 {
             dragTheReaderUp(times: 1)
             let page = try PagePixels(app.screenshot())
-            // Above the clock, and between the screen's rounded corner, which a
-            // screenshot draws black, and the camera housing.
-            overTheClock = max(overTheClock, page.ink(in: CGRect(
-                x: 80, y: 0, width: width / 2 - 150, height: 18
-            )))
+            overTheClock = max(overTheClock, page.ink(in: topOfThePage))
             inTheBar = max(inTheBar, page.ink(in: betweenTheButtons))
             underTheBar = max(underTheBar, page.ink(in: CGRect(
                 x: 16, y: bar.maxY, width: width - 32, height: 14
@@ -179,12 +179,14 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
 
     /// In fullscreen the status bar goes and its blur with it: the battery is not drawn
     /// over an empty top of the page, and text that reaches the top is as crisp there as
-    /// anywhere. On an iPhone only, by where the battery is.
+    /// anywhere.
     @MainActor
     func testFullscreenTakesTheStatusBarAndItsBlur() throws {
         selectGenesisChapter(1)
         let width = app.windows.firstMatch.frame.width
-        let battery = CGRect(x: width - 80, y: 18, width: 60, height: 28)
+        let battery = isPad
+            ? CGRect(x: width - 58, y: 8, width: 34, height: 16)
+            : CGRect(x: width - 80, y: 18, width: 60, height: 28)
         XCTAssertGreaterThan(try PagePixels(app.screenshot()).ink(in: battery), 0.5,
                              "There is no status bar to hide.")
         enterFullscreen()
@@ -194,11 +196,21 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         var atTheTop = 0.0
         for _ in 0..<3 {
             dragTheReaderUp(times: 1)
-            atTheTop = max(atTheTop, try PagePixels(app.screenshot()).ink(in: CGRect(
-                x: 80, y: 0, width: width / 2 - 150, height: 18
-            )))
+            atTheTop = max(atTheTop, try PagePixels(app.screenshot()).ink(in: topOfThePage))
         }
         XCTAssertGreaterThan(atTheTop, 0.9, "The top of the page is blurred in fullscreen.")
+    }
+
+    /// A part of the status bar with nothing of the system's in it. On an iPhone it
+    /// is above the clock, between the screen's rounded corner, which a screenshot
+    /// draws black, and the camera housing. On an iPad it is between the date, which
+    /// the name of the app can follow, and the battery.
+    @MainActor
+    private var topOfThePage: CGRect {
+        let width = app.windows.firstMatch.frame.width
+        return isPad
+            ? CGRect(x: 300, y: 0, width: width - 450, height: 18)
+            : CGRect(x: 80, y: 0, width: width / 2 - 150, height: 18)
     }
 
     /// A screenshot, asked how strong the ink in a part of it is.
@@ -257,14 +269,14 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         let reader = app.descendants(matching: .any)
             .matching(identifier: "reading.chapter-content")
             .firstMatch
-        XCTAssertTrue(reader.waitForExistence(timeout: 5))
+        XCTAssertTrue(reader.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["reading.focus-mode"].exists)
         defer { selectReadingMode("Bible") }
 
         for mode in ["Bible", "Commentary"] {
             selectReadingMode(mode)
             assertWorkspaceTabsVisible()
-            let tabBarFrame = app.tabBars.firstMatch.frame
+            let tabBarFrame = workspaceTab("Read").frame
             let navigationBarFrame = app.navigationBars.firstMatch.frame
             let reference = app.buttons["reading.reference-picker"]
             let initialReference = try XCTUnwrap(reference.value as? String)
@@ -284,13 +296,9 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
             var advanced = false
             for _ in 0..<6 where !advanced {
                 reader.swipeUp()
-                let moved = XCTNSPredicateExpectation(
-                    predicate: NSPredicate { _, _ in
-                        (reference.value as? String) != initialReference
-                    },
-                    object: nil
-                )
-                advanced = XCTWaiter().wait(for: [moved], timeout: 3) == .completed
+                advanced = waitUntil(timeout: 3) {
+                    (reference.value as? String) != initialReference
+                }
             }
             XCTAssertTrue(advanced,
                           "Scrolling the \(mode) pane never moved the reference on.")
@@ -299,9 +307,9 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
             XCTAssertTrue(app.buttons["reading.mode"].isHittable)
             XCTAssertTrue(app.buttons["reading.previous-chapter"].isHittable)
             XCTAssertTrue(app.buttons["reading.next-chapter"].isHittable)
-            XCTAssertEqual(app.tabBars.firstMatch.frame.height,
+            XCTAssertEqual(workspaceTab("Read").frame.height,
                            tabBarFrame.height, accuracy: 1)
-            XCTAssertEqual(app.tabBars.firstMatch.frame.minY,
+            XCTAssertEqual(workspaceTab("Read").frame.minY,
                            tabBarFrame.minY, accuracy: 1)
             XCTAssertEqual(app.navigationBars.firstMatch.frame.height,
                            navigationBarFrame.height, accuracy: 1)
@@ -340,7 +348,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         let titles = ["Strong's Numbers", "Morphological Tags", "Headings",
                       "Footnotes", "Red Letter", "Verse Per Line", "Interlinear"]
         let strongsRow = strongsDisplayRow
-        XCTAssertTrue(strongsRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(strongsRow.waitForExistence(timeout: 15))
         for title in titles.dropFirst() {
             XCTAssertTrue(app.buttons[title].exists,
                           "The Bible's display menu is missing \(title).")
@@ -359,7 +367,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         )
         dismissMenu()
         XCTAssertTrue(
-            strongsRow.waitForNonExistence(timeout: 5),
+            strongsRow.waitForNonExistence(timeout: 15),
             "The display menu did not close."
         )
 
@@ -375,7 +383,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         let topVerse = app.links.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "pslink://versemenu/")
         ).firstMatch
-        XCTAssertTrue(topVerse.waitForExistence(timeout: 5))
+        XCTAssertTrue(topVerse.waitForExistence(timeout: 15))
         let topVerseIdentifier = topVerse.identifier
         let topVerseY = topVerse.frame.minY
 
@@ -383,7 +391,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         // button offering one.
         selectReadingMode("Commentary")
         XCTAssertTrue(
-            overflow.waitForNonExistence(timeout: 5),
+            overflow.waitForNonExistence(timeout: 15),
             "The commentary has a ••• button with no menu behind it."
         )
         // Nothing else left with it, and the reference did not slide over into
@@ -401,18 +409,18 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         // changed, not the panes under it.
         selectReadingMode("Bible")
         XCTAssertTrue(
-            overflow.waitForExistence(timeout: 5),
+            overflow.waitForExistence(timeout: 15),
             "The Bible's ••• button did not come back after the commentary."
         )
         let sameVerse = app.links[topVerseIdentifier].firstMatch
         XCTAssertTrue(
-            sameVerse.waitForExistence(timeout: 5),
+            sameVerse.waitForExistence(timeout: 15),
             "The Bible pane lost its place across a visit to the commentary."
         )
         XCTAssertEqual(sameVerse.frame.minY, topVerseY, accuracy: 1,
                        "The Bible pane moved across a visit to the commentary.")
         openReadingOverflowMenu()
-        XCTAssertTrue(strongsRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(strongsRow.waitForExistence(timeout: 15))
         dismissMenu()
     }
 
@@ -485,7 +493,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
 
         // The row reads the choice it was left on.
         openReadingOverflowMenu()
-        XCTAssertTrue(strongsDisplayRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(strongsDisplayRow.waitForExistence(timeout: 15))
         XCTAssertEqual(strongsDisplayRow.label, "Strong's Numbers, \(invisibleLabel)")
         dismissMenu()
 
@@ -586,11 +594,8 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         middle.press(forDuration: 0.05,
                      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.6)),
                      withVelocity: .fast, thenHoldForDuration: 0)
-        let paged = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "Gen 2:1"), object: pill
-        )
-        XCTAssertEqual(XCTWaiter().wait(for: [paged], timeout: 5), .completed,
-                       "The swipe did not turn the page: \(pill.value ?? "").")
+        XCTAssertTrue(waitUntil { pill.value as? String == "Gen 2:1" },
+                      "The swipe did not turn the page: \(pill.value ?? "").")
         assertOnlyThePillShows()
 
         dragTheReaderUp(times: 1)
@@ -631,7 +636,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: pill.maxX - 2, dy: pill.midY)).doubleTap()
         let reference = app.buttons["reading.reference-picker"]
-        XCTAssertTrue(reference.waitForExistence(timeout: 5), "The first tap did not leave.")
+        XCTAssertTrue(reference.waitForExistence(timeout: 15), "The first tap did not leave.")
         XCTAssertEqual(reference.value as? String, "Gen 4:1", "The second tap was lost.")
         XCTAssertFalse(app.descendants(matching: .any)["study.popup"].firstMatch.exists)
     }
@@ -653,8 +658,8 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         XCTAssertTrue(app.buttons["search.options"].waitForExistence(timeout: 10),
                       "Search did not open.")
         XCTAssertTrue(app.buttons["Library"].firstMatch.isHittable, "Search has no tabs.")
-        selectTab("Read")
-        XCTAssertTrue(app.buttons["reading.mode"].waitForExistence(timeout: 5),
+        selectWorkspace("Read")
+        XCTAssertTrue(app.buttons["reading.mode"].waitForExistence(timeout: 15),
                       "Read came back without its controls.")
         XCTAssertFalse(app.buttons["reading.exit-fullscreen"].exists)
         XCTAssertTrue(app.buttons["Library"].firstMatch.isHittable)
@@ -663,10 +668,10 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
     @MainActor
     private func enterFullscreen() {
         let button = app.buttons["reading.fullscreen"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "There is no Full Screen button.")
+        XCTAssertTrue(button.waitForExistence(timeout: 15), "There is no Full Screen button.")
         button.tap()
-        XCTAssertTrue(app.buttons["reading.exit-fullscreen"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["reading.mode"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["reading.exit-fullscreen"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["reading.mode"].waitForNonExistence(timeout: 15))
         assertOnlyThePillShows()
     }
 
@@ -674,10 +679,10 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
     private func leaveFullscreen() {
         app.buttons["reading.exit-fullscreen"].tap()
         for name in ["reading.mode", "reading.fullscreen", "reading.reference-picker"] {
-            XCTAssertTrue(app.buttons[name].wait(for: \.isHittable, toEqual: true, timeout: 5),
+            XCTAssertTrue(app.buttons[name].wait(for: \.isHittable, toEqual: true, timeout: 15),
                           "\(name) did not come back.")
         }
-        XCTAssertTrue(app.buttons["reading.exit-fullscreen"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["reading.exit-fullscreen"].waitForNonExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Library"].firstMatch.isHittable, "The tabs did not come back.")
     }
 
@@ -847,7 +852,7 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
     ) {
         openReadingOverflowMenu()
         let row = strongsDisplayRow
-        XCTAssertTrue(row.waitForExistence(timeout: 5),
+        XCTAssertTrue(row.waitForExistence(timeout: 15),
                       "The display menu has no Strong's row", file: file, line: line)
         if let current {
             XCTAssertEqual(row.label, "Strong's Numbers, \(current)",
@@ -856,10 +861,10 @@ final class ReaderChromeUITests: SimpleScriptureUITestCase {
         }
         row.tap()
         let choice = app.buttons[label].firstMatch
-        XCTAssertTrue(choice.waitForExistence(timeout: 5),
+        XCTAssertTrue(choice.waitForExistence(timeout: 15),
                       "The Strong's submenu offers no \(label)", file: file, line: line)
         choice.tap()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 5),
+        XCTAssertTrue(row.waitForNonExistence(timeout: 15),
                       "The menu stayed open after choosing \(label)",
                       file: file, line: line)
     }

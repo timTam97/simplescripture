@@ -130,7 +130,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         // not there is the renderer losing it: a failure, not a skip.
         let crossLink = app.links["pslink://lexicon/StrongsRealHebrew?key=07218"]
         XCTAssertTrue(
-            crossLink.waitForExistence(timeout: 5),
+            crossLink.waitForExistence(timeout: 15),
             "H07225's entry lost its cross-link to H07218"
         )
         crossLink.tap()
@@ -142,7 +142,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
                       "tapping a lexicon cross-link did nothing — no entry was pushed")
 
         back.tap()
-        XCTAssertTrue(back.waitForNonExistence(timeout: 5),
+        XCTAssertTrue(back.waitForNonExistence(timeout: 15),
                       "Back did not return to the entry the reader opened")
         XCTAssertTrue(popup.firstMatch.exists,
                       "going back dismissed the popup instead of popping the trail")
@@ -197,7 +197,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
                       "tapping an underlined word did not open the study popup")
         let first = app.buttons["H853"]
         let last = app.buttons["H1254"]
-        XCTAssertTrue(last.waitForExistence(timeout: 5),
+        XCTAssertTrue(last.waitForExistence(timeout: 15),
                       "the popup offers no H1254 segment")
         XCTAssertTrue(first.exists, "the popup offers no H853 segment")
         XCTAssertTrue(last.isSelected, "the popup did not open on the last number")
@@ -205,7 +205,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
 
         first.tap()
         XCTAssertTrue(
-            first.wait(for: \.isSelected, toEqual: true, timeout: 5),
+            first.wait(for: \.isSelected, toEqual: true, timeout: 15),
             "choosing H853 did not select it"
         )
         XCTAssertTrue(popup.firstMatch.exists, "choosing a number closed the popup")
@@ -285,6 +285,8 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
     /// letters of the upper word and above the letters of the lower word.
     @MainActor
     func testTapsBetweenWrappedLinesOpenTheNearerStrongsWord() throws {
+        try skipOnAnIPad("its page is too wide for the verse to wrap before \"and\", "
+                         + "at the largest size too.")
         let font = try XCTUnwrap(UIFont(name: "Georgia", size: 26))
         let readerArguments = app.launchArguments + [
             "-fontNamePreference", "Georgia",
@@ -380,7 +382,12 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
 
     /// A press let go as soon as it has selected a word still ends as a tap. It
     /// does not put away the selection it made, nor one it made in place of
-    /// another.
+    /// another, and it opens nothing (issue #55).
+    ///
+    /// With the app slowed, iOS can take such a press for a tap itself: it draws the
+    /// selection and drops it, with nothing asked of the app. Then there is nothing
+    /// to judge, and the press is made again. An entry that opens is not that, and
+    /// fails at once.
     @MainActor
     func testAShortPressKeepsTheSelectionItMakes() {
         openGenesis1ToSelectText(versePerLine: true)
@@ -389,9 +396,12 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
             ("a word", created.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))),
             ("a word in another verse", otherVerse),
         ] {
-            point.press(forDuration: 0.6)
-            XCTAssertTrue(copy.waitForExistence(timeout: 5),
-                          "A short press on \(place) selected nothing.")
+            for _ in 0..<4 {
+                point.press(forDuration: 0.6)
+                if waitUntil(timeout: 4, { copy.exists || popup.exists }) { break }
+            }
+            XCTAssertFalse(popup.exists, "A short press on \(place) opened an entry.")
+            XCTAssertTrue(copy.exists, "A short press on \(place) selected nothing.")
             XCTAssertFalse(copy.waitForNonExistence(timeout: 2),
                            "A short press on \(place) put its own selection away.")
             XCTAssertFalse(popup.exists)
@@ -405,7 +415,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         openGenesis1ToSelectText(versePerLine: true)
         select(created)
         copy.tap()
-        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 15))
         dragTheReaderUp(times: 1)
         XCTAssertLessThan(created.frame.maxY, 0, "The selected word is still on screen.")
         let word = app.links.matching(
@@ -420,7 +430,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         selectReadingMode("Commentary")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
             .press(forDuration: 1)
-        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        XCTAssertTrue(copy.waitForExistence(timeout: 15), "The long press selected nothing.")
         selectReadingMode("Bible")
         XCTAssertTrue(word.waitForExistence(timeout: 10))
         word.tap()
@@ -443,10 +453,10 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         // goes to the cross-link in it.
         definition.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.6))
             .press(forDuration: 1)
-        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        XCTAssertTrue(copy.waitForExistence(timeout: 15), "The long press selected nothing.")
         // Copy leaves the selection and takes away the menu, which covers the link.
         copy.tap()
-        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 15))
 
         let crossLink = app.links["pslink://lexicon/StrongsRealHebrew?key=07218"]
         let back = app.buttons["Back"]
@@ -469,7 +479,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
         ).firstMatch
         XCTAssertTrue(definition.waitForExistence(timeout: 10))
         definition.press(forDuration: 1)
-        XCTAssertTrue(copy.waitForExistence(timeout: 5),
+        XCTAssertTrue(copy.waitForExistence(timeout: 15),
                       "The long press selected nothing.")
         XCTAssertFalse(app.menuItems["Search"].exists)
     }
@@ -504,7 +514,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
     private func select(_ word: XCUIElement) {
         XCTAssertTrue(word.waitForExistence(timeout: 10))
         word.press(forDuration: 1)
-        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        XCTAssertTrue(copy.waitForExistence(timeout: 15), "The long press selected nothing.")
     }
 
     /// Selects "created", taps `point` and expects no entry; then taps a word and
@@ -528,7 +538,7 @@ final class StudyPopupUITests: SimpleScriptureUITestCase {
     @MainActor
     private func closePopup() {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-        XCTAssertTrue(popup.waitForNonExistence(timeout: 5), "The popup did not close.")
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 15), "The popup did not close.")
     }
 
     /// What `openGenesis1WithStrongsNumbers` shows, each a full set of the

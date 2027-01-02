@@ -35,7 +35,7 @@ final class ChapterHeadingUITests: SimpleScriptureUITestCase {
             let firstText = app.scrollViews
                 .matching(identifier: "reading.chapter-content")
                 .staticTexts.firstMatch
-            XCTAssertTrue(firstText.waitForExistence(timeout: 5))
+            XCTAssertTrue(firstText.waitForExistence(timeout: 15))
             let verse1 = firstText.links["pslink://versemenu/1"]
             XCTAssertTrue(
                 verse1.exists,
@@ -82,7 +82,7 @@ final class ChapterHeadingUITests: SimpleScriptureUITestCase {
             let readingAreaTop = app.navigationBars.firstMatch.frame.maxY
             let title = app.staticTexts["CHAPTER 1."]
             XCTAssertTrue(
-                title.waitForExistence(timeout: 5),
+                title.waitForExistence(timeout: 15),
                 "With \(layout), Genesis 1 has no title of its own."
             )
             XCTAssertGreaterThanOrEqual(
@@ -141,20 +141,16 @@ final class ChapterHeadingUITests: SimpleScriptureUITestCase {
             // bottom edge, and by no more than the heading's own padding.
             func assertTheTitleOpensTheReadingArea(after arrival: String) {
                 let readingAreaTop = app.navigationBars.firstMatch.frame.maxY
-                let rested = XCTNSPredicateExpectation(
-                    predicate: NSPredicate { _, _ in
-                        title.exists
-                            && title.frame.minY >= readingAreaTop - 1
-                            && title.frame.minY <= readingAreaTop + 20
-                    },
-                    object: nil
-                )
-                let outcome = XCTWaiter().wait(for: [rested], timeout: 5)
+                let outcome = waitUntil {
+                    title.exists
+                        && title.frame.minY >= readingAreaTop - 1
+                        && title.frame.minY <= readingAreaTop + 20
+                }
                 let rest = title.exists
                     ? "is at y \(title.frame.minY) to \(title.frame.maxY)"
                     : "is not in the hierarchy"
-                XCTAssertEqual(
-                    outcome, .completed,
+                XCTAssertTrue(
+                    outcome,
                     "With \(layout), after \(arrival), the title \(rest); the "
                         + "reading area starts at y \(readingAreaTop)."
                 )
@@ -165,7 +161,7 @@ final class ChapterHeadingUITests: SimpleScriptureUITestCase {
                 app.staticTexts.matching(
                     NSPredicate(format: "label CONTAINS %@",
                                 "Thus the heavens and the earth")
-                ).firstMatch.waitForExistence(timeout: 5),
+                ).firstMatch.waitForExistence(timeout: 15),
                 "The reference picker did not open Genesis 2."
             )
             selectGenesisChapter(1)
@@ -175,14 +171,10 @@ final class ChapterHeadingUITests: SimpleScriptureUITestCase {
 
             dragTheReaderUp(times: 2)
             let readingAreaTop = app.navigationBars.firstMatch.frame.maxY
-            let scrolledAway = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
+            XCTAssertTrue(
+                waitUntil {
                     !title.exists || title.frame.maxY < readingAreaTop
                 },
-                object: nil
-            )
-            XCTAssertEqual(
-                XCTWaiter().wait(for: [scrolledAway], timeout: 5), .completed,
                 "With \(layout), the drags did not take the title out of the "
                     + "reading area, so there is nothing for the pick to bring back."
             )
@@ -213,18 +205,18 @@ final class ChapterHeadingUITests: SimpleScriptureUITestCase {
         let genesis2 = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Thus the heavens and the earth")
         ).firstMatch
-        XCTAssertTrue(genesis2.waitForExistence(timeout: 5))
+        XCTAssertTrue(genesis2.waitForExistence(timeout: 15))
         app.buttons["reading.previous-chapter"].tap()
         let genesis1 = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "In the beginning God created")
         ).firstMatch
         XCTAssertTrue(
-            genesis1.waitForExistence(timeout: 5),
+            genesis1.waitForExistence(timeout: 15),
             "Paging back from Genesis 2 did not show Genesis 1."
         )
         // The chapter being left stays up until its slide has finished.
         XCTAssertTrue(
-            genesis2.waitForNonExistence(timeout: 5),
+            genesis2.waitForNonExistence(timeout: 15),
             "Genesis 2 is still showing after paging back to Genesis 1."
         )
     }

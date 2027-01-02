@@ -25,26 +25,26 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
         referenceButton.tap()
 
         XCTAssertTrue(
-            app.navigationBars["Select Book"].waitForExistence(timeout: 5)
+            app.navigationBars["Select Book"].waitForExistence(timeout: 15)
         )
         let genesis = app.buttons["reference.book.Gen"]
-        XCTAssertTrue(genesis.waitForExistence(timeout: 5))
+        XCTAssertTrue(genesis.waitForExistence(timeout: 15))
         genesis.tap()
 
-        XCTAssertTrue(app.navigationBars["Genesis"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Genesis"].waitForExistence(timeout: 15))
         let chapter = app.buttons["reference.chapter.1"]
-        XCTAssertTrue(chapter.waitForExistence(timeout: 5))
+        XCTAssertTrue(chapter.waitForExistence(timeout: 15))
         chapter.tap()
 
         let versePage = app.navigationBars["Genesis 1"]
-        XCTAssertTrue(versePage.waitForExistence(timeout: 5))
+        XCTAssertTrue(versePage.waitForExistence(timeout: 15))
         let verse = app.buttons["reference.verse.10"]
-        XCTAssertTrue(verse.waitForExistence(timeout: 5))
+        XCTAssertTrue(verse.waitForExistence(timeout: 15))
         verse.tap()
 
         // The verse page's own bar. "Select Book" went two pushes ago.
         XCTAssertTrue(
-            versePage.waitForNonExistence(timeout: 5),
+            versePage.waitForNonExistence(timeout: 15),
             "Choosing a verse did not close the reference picker."
         )
         // The label is the chapter the reader is in. The value is the title,
@@ -53,19 +53,15 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             .link, identifier: "pslink://versemenu/10"
         ).firstMatch
         let readingAreaTop = app.navigationBars.firstMatch.frame.maxY
-        let landed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                referenceButton.label == "Genesis 1"
-                    && chosenText.exists
-                    && abs(chosenText.frame.minY - readingAreaTop) <= 10
-            },
-            object: nil
-        )
-        let outcome = XCTWaiter().wait(for: [landed], timeout: 5)
+        let outcome = waitUntil {
+            referenceButton.label == "Genesis 1"
+                && chosenText.exists
+                && abs(chosenText.frame.minY - readingAreaTop) <= 10
+        }
         let rest = chosenText.exists
             ? "starts at y \(chosenText.frame.minY)" : "is not in the hierarchy"
-        XCTAssertEqual(
-            outcome, .completed,
+        XCTAssertTrue(
+            outcome,
             "After Genesis 1:10 was chosen the reader is in \(referenceButton.label) "
                 + "and the text holding verse 10 \(rest); the reading area starts "
                 + "at y \(readingAreaTop)."
@@ -97,7 +93,9 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             "-morphPreference_KJV", "NO",
             "-footnotesPreference_KJV", "NO",
             "-vplPreference_KJV", "NO",
-            "-fontSizePreference", "18",
+            // Larger on an iPad, whose wider page makes the paragraph shorter
+            // than the drag at 18.
+            "-fontSizePreference", isPad ? "32" : "18",
         ]
         app.launch()
         // A launch always starts in the Read workspace, in the Bible.
@@ -114,7 +112,7 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
         let firstParagraph = app.staticTexts.containing(
             .link, identifier: "pslink://versemenu/1"
         ).firstMatch
-        XCTAssertTrue(firstParagraph.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstParagraph.waitForExistence(timeout: 15))
         XCTAssertTrue(
             firstParagraph.links["pslink://versemenu/2"].exists,
             "The reader is not in flowing prose."
@@ -130,13 +128,9 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             withVelocity: .slow, thenHoldForDuration: 0.5
         )
 
-        let advanced = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                (reference.value as? String) != initialValue
-            },
-            object: nil
-        )
-        wait(for: [advanced], timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            (reference.value as? String) != initialValue
+        })
         XCTAssertNotEqual(reference.value as? String, initialValue)
 
         // The reading area starts under the navigation bar, and the tracker reads
@@ -167,19 +161,15 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             return number.frame.minY <= topLine + 1.5
                 && next.frame.maxY > topLine - 1.5
         }
-        let named = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                verseInTheReference().map(isOnTheTopLine) ?? false
-            },
-            object: nil
-        )
-        let outcome = XCTWaiter().wait(for: [named], timeout: 5)
+        let outcome = waitUntil {
+            verseInTheReference().map(isOnTheTopLine) ?? false
+        }
         let numbers = (1...6).map { verse -> String in
             let number = app.links["pslink://versemenu/\(verse)"]
             return "\(verse) at y \(number.exists ? "\(number.frame.minY)" : "?")"
         }
-        XCTAssertEqual(
-            outcome, .completed,
+        XCTAssertTrue(
+            outcome,
             "The reference reads \(reference.value as? String ?? "nothing") with "
                 + "the top line at y \(topLine); the verse numbers are "
                 + numbers.joined(separator: ", ") + "."
@@ -231,7 +221,7 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
         selectWorkspace("Read")
         selectReadingMode("Bible")
         selectGenesisChapter(1)
-        XCTAssertTrue(app.links["pslink://versemenu/1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.links["pslink://versemenu/1"].waitForExistence(timeout: 15))
 
         dragTheReaderUp(times: 3)
         let reading = try XCTUnwrap(
@@ -312,7 +302,7 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
         // Its paragraph is verses 9 to 13. The next one is too near the end of
         // the chapter for an iPad's page to bring it to the top.
         selectGenesisChapter(1, verse: 9)
-        XCTAssertTrue(app.links["pslink://versemenu/9"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.links["pslink://versemenu/9"].waitForExistence(timeout: 15))
         let picked = try XCTUnwrap(
             try verseAtTheTopOfTheReader(),
             "The reader shows no verse number after picking Genesis 1:9."
@@ -366,13 +356,7 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             )
             // Time for the restore to land, with nothing asked of the app.
             Thread.sleep(forTimeInterval: 3)
-            XCUIDevice.shared.press(.home)
-            Thread.sleep(forTimeInterval: 3)
-            app.activate()
-            XCTAssertTrue(
-                app.wait(for: .runningForeground, timeout: 20),
-                "SimpleScripture did not come back to the foreground."
-            )
+            leaveTheAppAndComeBack()
 
             let restored = try XCTUnwrap(
                 try verseAtTheTopOfTheReader(),
@@ -433,11 +417,7 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
                 XCTAssertEqual(restored.origin.x, reading.origin.x, accuracy: 1,
                                "\(place), launch \(launch): off the page's gutter.")
                 guard place == "Launched" else { continue }
-                XCUIDevice.shared.press(.home)
-                XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10)
-                                  || app.state == .runningBackgroundSuspended)
-                app.activate()
-                XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+                leaveTheAppAndComeBack()
             }
         }
     }
@@ -472,17 +452,13 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
             app.launch()
             XCTAssertTrue(app.buttons["reading.reference-picker"].waitForExistence(timeout: 20))
             selectReadingMode("Commentary")
-            let isBeingRead = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
-                    let top = self.app.navigationBars.firstMatch.frame.maxY
-                    return record.exists && record.frame.minY <= top + 10
-                        && record.frame.maxY > top
-                },
-                object: nil
-            )
-            let outcome = XCTWaiter().wait(for: [isBeingRead], timeout: 5)
-            XCTAssertEqual(
-                outcome, .completed,
+            let outcome = waitUntil {
+                let top = self.app.navigationBars.firstMatch.frame.maxY
+                return record.exists && record.frame.minY <= top + 10
+                    && record.frame.maxY > top
+            }
+            XCTAssertTrue(
+                outcome,
                 "Launch \(launch): the record for verse 26 "
                     + (record.exists ? "is at \(record.frame)" : "is not in the hierarchy")
             )
@@ -513,7 +489,7 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
     @MainActor
     func testReselectingReadReturnsThePaneOnScreenToTheTopOfItsChapter() throws {
         relaunchWithMarkersOff(
-            app.launchArguments, versePerLine: true, headings: false
+            app.launchArguments, versePerLine: true, headings: false, sizeOnAnIPad: 28
         )
         selectGenesisChapter(1, verse: 14)
         XCTAssertEqual(
@@ -540,24 +516,16 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
         func rest(of text: XCUIElement) -> String {
             text.exists ? "starts at y \(text.frame.minY)" : "is not in the hierarchy"
         }
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in isAtTheTop(record14) },
-                object: nil
-            )], timeout: 5),
-            .completed,
+        XCTAssertTrue(
+            waitUntil { isAtTheTop(record14) },
             "The commentary did not open on the record for verse 14, so there "
                 + "is nothing for the tap to move: it \(rest(of: record14)) with "
                 + "the reading area starting at y \(readingAreaTop)."
         )
 
         selectWorkspace("Read")
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in isAtTheTop(summary) },
-                object: nil
-            )], timeout: 5),
-            .completed,
+        XCTAssertTrue(
+            waitUntil { isAtTheTop(summary) },
             "Tapping the selected Read tab did not take the commentary to the "
                 + "top of Genesis 1: its summary \(rest(of: summary)) and the "
                 + "record for verse 14 \(rest(of: record14)), with the reading "
@@ -614,26 +582,22 @@ final class ReaderPositionUITests: SimpleScriptureUITestCase {
         let reference = app.buttons["reading.reference-picker"]
         XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 2", timeout: 20))
         app.buttons["reading.previous-chapter"].tap()
-        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 1", timeout: 5))
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 1", timeout: 15))
 
         let summary = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@",
                         "Genesis is a name taken from the Greek")
         ).firstMatch
         @MainActor func assertAtTheTop(_ place: String) {
-            let atTheTop = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
-                    summary.exists && abs(
-                        summary.frame.minY - self.app.navigationBars.firstMatch.frame.maxY
-                    ) <= 10
-                },
-                object: nil
-            )
-            let outcome = XCTWaiter().wait(for: [atTheTop], timeout: 5)
+            let outcome = waitUntil {
+                summary.exists && abs(
+                    summary.frame.minY - self.app.navigationBars.firstMatch.frame.maxY
+                ) <= 10
+            }
             let rest = summary.exists
                 ? "starts at y \(summary.frame.minY)" : "is not in the hierarchy"
-            XCTAssertEqual(
-                outcome, .completed,
+            XCTAssertTrue(
+                outcome,
                 "\(place), the summary \(rest), with the reading area starting at y "
                     + "\(app.navigationBars.firstMatch.frame.maxY)."
             )

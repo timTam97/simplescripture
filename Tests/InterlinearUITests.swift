@@ -4,9 +4,8 @@ import UIKit
 /// The interlinear reading mode: the original words under each verse, the popup
 /// a word opens, and what the reader already did with those words on the page.
 ///
-/// **Runs on an iPad as well as an iPhone.** An iPad has no `app.tabBars`, so a
-/// tab is taken through `selectTab(_:)`, and its reference picker is a popover of
-/// tiles, so a place is reached by a `sword://` link (`open(_:verse:)`).
+/// A place is reached by a `sword://` link (`open(_:verse:)`), which costs an
+/// iPad and an iPhone the same where the reference picker does not.
 ///
 /// The mode is a launch argument except where it is what the test changes: an
 /// argument writes nothing, so nothing is left on for the class after this one.
@@ -24,13 +23,13 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
             if self.word(1, 0).exists != found { self.tapInTheMenu("Interlinear") }
         }
         if found { tapInTheMenu("Interlinear") }
-        XCTAssertTrue(word(1, 0).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(word(1, 0).waitForNonExistence(timeout: 15))
         XCTAssertTrue(isEnabledInTheMenu("Verse Per Line"))
         let numbers = try verseNumbersInTheReader()
         XCTAssertGreaterThan(numbers.count, 2)
 
         tapInTheMenu("Interlinear")
-        XCTAssertTrue(word(1, 0).waitForExistence(timeout: 5),
+        XCTAssertTrue(word(1, 0).waitForExistence(timeout: 15),
                       "Turning Interlinear on showed no original words.")
         XCTAssertTrue(app.otherElements["Hebrew words, verse 1"].exists,
                       "Verse 1's words are not a group VoiceOver can name.")
@@ -46,7 +45,7 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
                        "Verse Per Line can be changed while it does nothing.")
 
         tapInTheMenu("Interlinear")
-        XCTAssertTrue(word(1, 0).waitForNonExistence(timeout: 5),
+        XCTAssertTrue(word(1, 0).waitForNonExistence(timeout: 15),
                       "Turning Interlinear off left the words on the page.")
         XCTAssertTrue(isEnabledInTheMenu("Verse Per Line"))
         let after = try verseNumbersInTheReader()
@@ -115,7 +114,7 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
 
         // H430's entry names H433.
         let crossLink = app.links["pslink://lexicon/StrongsRealHebrew?key=00433"]
-        XCTAssertTrue(crossLink.waitForExistence(timeout: 5),
+        XCTAssertTrue(crossLink.waitForExistence(timeout: 15),
                       "H430's entry lost its cross-link to H433.")
         crossLink.tap()
         let back = app.buttons["Back"]
@@ -124,7 +123,7 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
         XCTAssertFalse(header.exists,
                        "The word is still shown over an entry that is not its own.")
         back.tap()
-        XCTAssertTrue(header.waitForExistence(timeout: 5),
+        XCTAssertTrue(header.waitForExistence(timeout: 15),
                       "Back did not return to the word.")
         XCTAssertTrue(title.label.contains("H430"), title.label)
     }
@@ -138,10 +137,10 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
         verseText(1).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.25))
             .press(forDuration: 1)
         let copy = app.menuItems["Copy"]
-        XCTAssertTrue(copy.waitForExistence(timeout: 5), "The long press selected nothing.")
+        XCTAssertTrue(copy.waitForExistence(timeout: 15), "The long press selected nothing.")
         // Copy leaves the selection and takes away the menu, which covers the words.
         copy.tap()
-        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 15))
 
         let popup = app.descendants(matching: .any)["study.word"].firstMatch
         tapWord(1, 2)
@@ -177,7 +176,7 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
     func testADragFromAWordScrollsAndASwipeFromOneTurnsThePage() throws {
         relaunchWithTheWordsShown()
         open("Genesis 1", verse: 1)
-        XCTAssertTrue(word(2, 0).waitForExistence(timeout: 5))
+        XCTAssertTrue(word(2, 0).waitForExistence(timeout: 15))
         _ = try verseAtTheTopOfTheReader()
 
         let number = app.links["pslink://versemenu/2"]
@@ -189,14 +188,14 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
 
         let reference = app.buttons["reading.reference-picker"]
         drag(from: word(2, 0), by: CGVector(dx: -240, dy: 0), velocity: .fast, holding: 0)
-        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 2", timeout: 5),
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 2", timeout: 15),
                       "A swipe that starts on a word did not turn the page.")
         assertNoPopup(after: "a swipe")
         XCTAssertEqual(try verseAtTheTopOfTheReader()?.verse, 1)
         XCTAssertTrue(word(1, 0).exists, "Genesis 2 came without its words.")
 
         app.buttons["reading.previous-chapter"].tap()
-        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 1", timeout: 5))
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 1", timeout: 15))
         XCTAssertEqual(try verseAtTheTopOfTheReader()?.verse, 1)
         XCTAssertTrue(word(1, 2).label.hasPrefix("God, "), word(1, 2).label)
     }
@@ -275,11 +274,7 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
             XCTAssertTrue((reading.verse - 1...reading.verse).contains(turned.verse),
                           "Verse \(reading.verse) was at the top; turned, \(turned.verse) is.")
 
-            XCUIDevice.shared.press(.home)
-            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10)
-                              || app.state == .runningBackgroundSuspended)
-            app.activate()
-            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+            leaveTheAppAndComeBack()
             turnTheDevice(to: orientation)
             let back = try XCTUnwrap(verseAtTheTopOfTheReader())
             XCTAssertEqual(back.verse, turned.verse, "Leaving the app moved the reader.")
@@ -325,17 +320,17 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
     func testABookmarkColoursItsVerseWithTheWordsShown() throws {
         let folder = "UI Interlinear"
         relaunchWithTheWordsShown()
-        selectTab("Library")
+        selectWorkspace("Library")
         deleteFoldersIfPresent(withPrefix: folder)
         addTeardownBlock { @MainActor in
             // Whatever the test left on screen.
             self.app.terminate()
             self.app.launch()
-            self.selectTab("Library")
+            self.selectWorkspace("Library")
             self.deleteFoldersIfPresent(withPrefix: folder)
         }
         createFolder(named: folder, colour: "#FF0000")
-        selectTab("Read")
+        selectWorkspace("Read")
 
         // Verse 1, which is where paging back lands.
         open("Genesis 1", verse: 1)
@@ -343,18 +338,18 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
         XCTAssertLessThan(redShare(of: verseText(1)), 0.02)
         app.links["pslink://versemenu/1"].tap()
         let add = app.buttons["Add Bookmark"]
-        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Copy Hebrew"].exists,
                       "The verse menu does not offer the verse's Hebrew.")
         add.tap()
         let destination = app.buttons["bookmark.folder"]
-        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.waitForExistence(timeout: 15))
         destination.tap()
         let choice = app.buttons[folder]
-        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        XCTAssertTrue(choice.waitForExistence(timeout: 15))
         choice.tap()
         app.buttons["bookmark.save"].tap()
-        XCTAssertTrue(app.buttons["bookmark.save"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["bookmark.save"].waitForNonExistence(timeout: 15))
 
         func assertOnlyVerseOneIsColoured(_ when: String) throws {
             _ = try verseAtTheTopOfTheReader()
@@ -368,11 +363,11 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
 
         let reference = app.buttons["reading.reference-picker"]
         app.buttons["reading.next-chapter"].tap()
-        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 2", timeout: 5))
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 2", timeout: 15))
         _ = try verseAtTheTopOfTheReader()
         XCTAssertLessThan(redShare(of: verseText(1)), 0.02)
         app.buttons["reading.previous-chapter"].tap()
-        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 1", timeout: 5))
+        XCTAssertTrue(reference.wait(for: \.label, toEqual: "Genesis 1", timeout: 15))
         try assertOnlyVerseOneIsColoured("after paging away and back")
     }
 
@@ -444,19 +439,19 @@ final class InterlinearUITests: SimpleScriptureUITestCase {
     private func tapInTheMenu(_ row: String) {
         openReadingOverflowMenu()
         let button = app.buttons[row]
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "The menu has no \(row).")
+        XCTAssertTrue(button.waitForExistence(timeout: 15), "The menu has no \(row).")
         button.tap()
-        XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button.waitForNonExistence(timeout: 15))
     }
 
     @MainActor
     private func isEnabledInTheMenu(_ row: String) -> Bool {
         openReadingOverflowMenu()
         let button = app.buttons[row]
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "The menu has no \(row).")
+        XCTAssertTrue(button.waitForExistence(timeout: 15), "The menu has no \(row).")
         let isEnabled = button.isEnabled
         dismissMenu()
-        XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button.waitForNonExistence(timeout: 15))
         return isEnabled
     }
 
