@@ -277,7 +277,7 @@ struct ChapterVerse: Identifiable, Equatable, Hashable {
     var headings: [ChapterHeading] = []
     var runs: [InlineRun] = []
     /// A bookmark highlight colour, as the `rgb(r,g,b)` string
-    /// `PSBookmarks.getHighlightRGBColourString` returns. Kept as the persisted
+    /// `PSBookmarkFolder.highlightRGBColourStrings` returns. Kept as the persisted
     /// string form rather than a `Color` so the model stays free of SwiftUI.
     /// Always nil on a commentary: the builder looks it up for a Bible only.
     var highlightColour: String?

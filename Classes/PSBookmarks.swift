@@ -145,13 +145,6 @@ class PSBookmarks: PSBookmarkFolder {
         return parentFolder
     }
 
-    @objc(getHighlightRGBColourStringForBookAndChapterRef:withVerse:)
-    class func getHighlightRGBColourString(forBookAndChapterRef bookAndChapterRef: String, withVerse verse: Int) -> String? {
-        // Changed to %ld and casting to "long" in order to compensate for 64bit "long" version of NSInteger.
-        return PSBookmarks.default().getHighlightRGBColourString(forBookAndChapterRef: bookAndChapterRef,
-                                                                 withVerse: String(format: "%ld", verse))
-    }
-
     @objc(getBookmarksForCurrentRef)
     class func getBookmarksForCurrentRef() -> NSMutableArray {
         let currentRef = PSRefHelper.createRefString(PSRefHelper.getCurrentBibleRef())

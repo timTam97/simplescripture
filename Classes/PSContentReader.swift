@@ -192,18 +192,14 @@ final class PSContentReader: NSObject {
         // The highlight lookup takes the CALLER's ref through createRefString
         // ("Psalms 23", not "Ps 23"). The abbreviation renders identical bytes but
         // silently matches no bookmark, so they are not interchangeable.
-        let highlightRef = applyBookmarkHighlights ? PSRefHelper.createRefString(ref) : nil
+        let colours = applyBookmarkHighlights ? highlightColours(ref: ref, kind: kind) : [:]
 
         guard let result = PSChapterAssembler.assemble(
             records: expanded,
             headings: headings,
             config: config,
             headingHTML: { PSChapterExpander.expand($0.html, options: opts.forHeading) },
-            highlightColour: { verse in
-                guard let highlightRef else { return nil }
-                return PSBookmarks.getHighlightRGBColourString(forBookAndChapterRef: highlightRef,
-                                                               withVerse: verse)
-            },
+            highlightColour: { colours[String($0)] },
             emptyChapterMessage: self.emptyChapterBody(bookName: book.name, chapter: chapter))
         else {
             return nil
@@ -219,6 +215,9 @@ final class PSContentReader: NSObject {
     ///
     /// `PSChapterDocumentParityTests` asserts this agrees with `chapterBody` on
     /// text, verse identity, `entryCount` and every link target.
+    ///
+    /// On any thread without the bookmarks (`applyBookmarkHighlights: false`), which
+    /// are the main thread's.
     ///
     /// `onlyVerses` builds those slots and no others — in a Bible a slot is its
     /// verse — for a caller that wants a few verses of many chapters rather than
@@ -269,10 +268,8 @@ final class PSContentReader: NSObject {
         config.kind = kind
         config.headingsOn = opts.headings
 
-        // The CALLER's ref through createRefString, as in `chapterBody`.
-        let highlightRef = applyBookmarkHighlights
-            ? PSRefHelper.createRefString(ref)
-            : nil
+        // By the CALLER's ref, as in `chapterBody`.
+        let colours = applyBookmarkHighlights ? highlightColours(ref: ref, kind: kind) : [:]
 
         var slots = records.records
         if let onlyVerses {
@@ -286,16 +283,20 @@ final class PSContentReader: NSObject {
             headings: headings,
             config: config,
             options: opts,
-            highlightColour: { verse in
-                guard let highlightRef else { return nil }
-                return PSBookmarks.getHighlightRGBColourString(
-                    forBookAndChapterRef: highlightRef,
-                    withVerse: verse
-                )
-            },
+            highlightColour: { colours[String($0)] },
             emptyChapterMessage: self.emptyChapterMessage(bookName: book.name,
                                                           chapter: chapter),
             reportFailures: reportFailures)
+    }
+
+    /// The bookmark colours of a chapter's verses, looked up once for the chapter
+    /// and for a Bible only (the emitters ask for no other kind).
+    private func highlightColours(ref: String,
+                                  kind: PSChapterAssembler.ModuleKind) -> [String: String] {
+        guard kind == .bible else { return [:] }
+        assert(Thread.isMainThread, "the tree of bookmarks has no lock")
+        return PSBookmarks.default().highlightRGBColourStrings(
+            forBookAndChapterRef: PSRefHelper.createRefString(ref))
     }
 
     /// The `word_map` of every verse in `ref`'s chapter, keyed by verse: which
