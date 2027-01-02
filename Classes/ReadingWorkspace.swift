@@ -746,6 +746,7 @@ final class ReaderPaneModel {
         // ends it, another offset included, which sets its own below.
         offsetRestoreVerse = nil
         restoredVerse = nil
+        dropUnsavedPosition()
         // So does it end the hops of every restore before it, and a verse
         // landing still open, which `.verse` opens again below.
         restoreGeneration &+= 1
@@ -907,6 +908,8 @@ final class ReaderPaneModel {
             scrollPosition = ScrollPosition(idType: Int.self)
             scrollSurface += 1
             reportedSample = nil
+            // The old scroll view may have been moving, and is not listened to again.
+            isScrollViewMoving = false
             // Persisted HERE because nothing else will. A scroll view that starts at
             // the top publishes no offset change and no new topmost verse, so the keys
             // would keep the position in the chapter being left — and `setToPreviousChapter`
@@ -978,6 +981,7 @@ final class ReaderPaneModel {
         // The chapter it names is being left.
         verseLanding = nil
         restoredVerse = nil
+        dropUnsavedPosition()
         switch restore {
         case .chapterStart:
             pendingRestore = .chapterStart
@@ -1421,7 +1425,8 @@ final class ReaderPaneModel {
         // says — see `offsetRestoreVerse` — and the saved one is the better answer.
         persistPosition(
             verse: offsetRestoreVerse ?? currentShownVerse,
-            scrollOffset: normalized
+            scrollOffset: normalized,
+            mayWait: true
         )
     }
 
@@ -1548,7 +1553,7 @@ final class ReaderPaneModel {
             return
         }
         settleLandingAfterReports()
-        persistPosition(verse: clamped, scrollOffset: lastScrollOffset)
+        persistPosition(verse: clamped, scrollOffset: lastScrollOffset, mayWait: true)
     }
 
     /// A heading, or the space under a paragraph, is at the top of flowing text,
@@ -1802,10 +1807,13 @@ final class ReaderPaneModel {
         }
     }
 
-    /// Writes the verse and scroll offset this pane is showing, and retitles the
-    /// chrome. The persisted offset is `"%d"` of a `CGFloat` — a truncated integer
-    /// in a string.
-    private func persistPosition(verse: Int, scrollOffset: CGFloat) {
+    /// Takes the verse and scroll offset this pane is showing, retitles the chrome, and
+    /// saves them. The saved offset is `"%d"` of a `CGFloat` — a truncated integer in a
+    /// string.
+    ///
+    /// `mayWait` is for the scroll view's own reports, which while it is moving come with
+    /// every frame: those are saved `savingInterval` later at most (`savePosition()`).
+    private func persistPosition(verse: Int, scrollOffset: CGFloat, mayWait: Bool = false) {
         // Clamped at the single write point, so no caller can persist verse 0. The
         // intro slot is loop counter 0, so a chapter opening with an intro (most MHCC
         // chapters) reports verse 0 as topmost; persisted, a later `.verse` restore of
@@ -1815,16 +1823,73 @@ final class ReaderPaneModel {
         // Any persist settles it: the pane now holds a verse of its own, whether
         // the view reported it or the saved one was just written back.
         offsetRestoreVerse = nil
-        let verseString = String(format: "%d", Int32(verse))
+        unsavedPosition = (verse, scrollOffset)
+        if mayWait, isScrollViewMoving {
+            savePositionLater()
+        } else {
+            savePosition()
+        }
+        setTitle("\(PSModuleController.getCurrentBibleRef() ?? ""):\(verse)")
+    }
+
+    // MARK: Saving the position
+
+    /// The position shown and not yet saved.
+    @ObservationIgnored private var unsavedPosition: (verse: Int, scrollOffset: CGFloat)?
+    /// The wait that saves it; internal so a test can await it.
+    @ObservationIgnored private(set) var savingTask: Task<Void, Never>?
+    /// Whether the scroll view has said it is moving: under a finger, coasting from one or
+    /// in an animation of the system's.
+    @ObservationIgnored private var isScrollViewMoving = false
+
+    /// How long a position can go unsaved in a scroll that does not stop.
+    static let savingInterval: Duration = .milliseconds(500)
+
+    /// The scroll view began to move, or came to rest.
+    ///
+    /// **While it moves, its position is saved twice a second and not at every frame.**
+    /// Writing the two keys and then reading `lastRef` for the title, which after a write
+    /// waits for another process, was a quarter of all the main thread did in a scroll
+    /// (MEASURED, iOS 27.3, interlinear and a row per verse alike), and a ProMotion
+    /// display asks for it 120 times a second.
+    ///
+    /// Everything that reads the keys, or writes them for a place of its own, has to
+    /// save what is waiting first: `ReadingWorkspaceModel.savePositions()`. Not after:
+    /// it would go over the newer place.
+    func scrollPhaseChanged(isMoving: Bool, from surface: Int) {
+        guard surface == scrollSurface else { return }
+        isScrollViewMoving = isMoving
+        if !isMoving { savePosition() }
+    }
+
+    private func savePositionLater() {
+        guard savingTask == nil else { return }
+        savingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.savingInterval)
+            guard !Task.isCancelled else { return }
+            self?.savePosition()
+        }
+    }
+
+    /// Saves the position if there is one waiting.
+    func savePosition() {
+        savingTask?.cancel()
+        savingTask = nil
+        guard let (verse, scrollOffset) = unsavedPosition else { return }
+        unsavedPosition = nil
         let defaults = UserDefaults.standard
         defaults.set(
             String(format: "%d", Int32(scrollOffset)),
             forKey: scrollPositionKey
         )
-        defaults.set(verseString, forKey: versePositionKey)
+        defaults.set(String(format: "%d", Int32(verse)), forKey: versePositionKey)
+    }
 
-        let ref = "\(PSModuleController.getCurrentBibleRef() ?? ""):\(verseString)"
-        setTitle(ref)
+    /// Something newer than the last scroll says where the reader is to be.
+    private func dropUnsavedPosition() {
+        savingTask?.cancel()
+        savingTask = nil
+        unsavedPosition = nil
     }
 
     // MARK: Chrome
@@ -2317,6 +2382,7 @@ final class ReadingWorkspaceModel {
     var mode: ReadingMode = .bible {
         didSet {
             guard mode != oldValue else { return }
+            savePositions()
             session?.reading.mode = mode
             activePane.applyPendingWork()
             activePane.rebuildDisplayToggles()
@@ -2369,6 +2435,14 @@ final class ReadingWorkspaceModel {
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
+    }
+
+    /// Saves where the panes are, if a scroll has moved one since it was last saved
+    /// (`ReaderPaneModel.scrollPhaseChanged`). Before anything reads the position keys
+    /// or writes them for a place of its own, and before the app is left.
+    func savePositions() {
+        bible.savePosition()
+        commentary.savePosition()
     }
 
     // MARK: Start
@@ -2467,6 +2541,7 @@ final class ReadingWorkspaceModel {
         on pane: ReaderPaneModel
     ) {
         guard let module = pane.moduleName else { return }
+        savePositions()
         let defaults = UserDefaults.standard
         let current = defaults.psBool(toggle.preference, forModule: module)
         defaults.psSet(!current, forPref: toggle.preference, module: module)
@@ -2488,6 +2563,7 @@ final class ReadingWorkspaceModel {
         on pane: ReaderPaneModel
     ) {
         guard let module = pane.moduleName else { return }
+        savePositions()
         StrongsDisplay.write(display, forModule: module)
         pane.keepLandingVerse()
         NotificationCenter.default.post(
@@ -2701,6 +2777,7 @@ final class ReadingWorkspaceModel {
     ///
     /// Not `private` so that a test can call it, as below.
     func redisplayWithDefaults() {
+        savePositions()
         activePane.keepLandingVerse()
         redisplay(pane: mode, restore: .verse)
     }
@@ -2724,6 +2801,7 @@ final class ReadingWorkspaceModel {
     /// Not `private` so that a test can call it: posting `bookmarksChanged` on the
     /// shared centre would reach the host app's own workspace as well.
     func redisplayAfterBookmarksChange() {
+        savePositions()
         redisplay(pane: bible.refToShow == nil ? .bible : mode, restore: .scroll)
     }
 
@@ -2783,6 +2861,8 @@ final class ReadingWorkspaceModel {
             : PSModuleController.getFirstRefAvailable()
         guard current != boundary else { return false }
 
+        // Before the controller writes the verse keys for the chapter it turns to.
+        savePositions()
         guard let controller = PSModuleController.default(),
               let ref = forward
                 ? controller.setToNextChapter()
@@ -2835,6 +2915,7 @@ final class ReadingWorkspaceModel {
         let verseString = "\(verse)"
         let controller = PSModuleController.default()
         let defaults = UserDefaults.standard
+        savePositions()
         defaults.set(verseString, forKey: Defaults.bibleVersePosition)
         defaults.set(verseString, forKey: Defaults.commentaryVersePosition)
 

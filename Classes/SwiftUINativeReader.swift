@@ -835,6 +835,7 @@ struct ChapterTextView: View {
                 pane.scrollOffsetChanged(sample, from: surface)
             }
             .onScrollPhaseChange { _, newPhase in
+                pane.scrollPhaseChanged(isMoving: newPhase != .idle, from: surface)
                 // A finger on the reader abandons any restore still in flight, which
                 // is what lets the restore gate be a gate rather than a timeout.
                 if newPhase == .tracking || newPhase == .interacting {

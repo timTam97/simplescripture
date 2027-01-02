@@ -69,6 +69,7 @@ struct SimpleScriptureApp: App {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background, .inactive:
+                appDelegate.readingWorkspace.savePositions()
                 // Everything that writes a pref already synchronizes; this is belt and
                 // braces for a background kill.
                 UserDefaults.standard.synchronize()

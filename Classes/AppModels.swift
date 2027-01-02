@@ -1653,6 +1653,7 @@ final class AppSession {
         }
 
         lastOpenedURL = route.sourceURL
+        readingWorkspace?.savePositions()
         selectedWorkspace = .read
         reading.apply(route)
         readingStore.persist(route)

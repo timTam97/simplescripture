@@ -9932,6 +9932,128 @@ final class AppStateStoresTests: XCTestCase {
         }
     }
 
+    // MARK: Saving while the scroll view moves
+
+    /// A report at `offset` with `verse` at the top, as a scroll makes them.
+    @MainActor
+    private func scroll(_ pane: ReaderPaneModel, to offset: CGFloat, verse: Int) {
+        pane.scrollOffsetChanged(
+            ReaderScrollSample(offset: offset, contentHeight: 5000, containerHeight: 675),
+            from: pane.scrollSurface
+        )
+        pane.topmostVerseChanged(verse, from: pane.scrollSurface)
+    }
+
+    /// A scroll view that is moving reports at every frame, and its position is saved when
+    /// it stops. The title does not wait.
+    @MainActor
+    func testAMovingReaderSavesItsPlaceWhenItComesToRest() {
+        withPreservedReadingKeys { standard in
+            standard.set("Genesis 1", forKey: Defaults.lastRef)
+            let pane = ReaderPaneModel(mode: .bible)
+            scroll(pane, to: 100, verse: 2)
+            XCTAssertEqual(standard.string(forKey: "bibleScrollPosition"), "100")
+
+            pane.scrollPhaseChanged(isMoving: true, from: pane.scrollSurface)
+            for step in 1...20 { scroll(pane, to: 100 + CGFloat(step) * 40, verse: 2 + step / 4) }
+            XCTAssertEqual(standard.string(forKey: "bibleScrollPosition"), "100",
+                           "The position was saved with the reader still moving.")
+            XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "2")
+            XCTAssertEqual(pane.chrome.title, "Gen 1:7")
+
+            pane.scrollPhaseChanged(isMoving: false, from: pane.scrollSurface)
+            XCTAssertEqual(standard.string(forKey: "bibleScrollPosition"), "900")
+            XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "7")
+
+            // At rest every report is saved at once, as one with no phase always is.
+            scroll(pane, to: 950, verse: 8)
+            XCTAssertEqual(standard.string(forKey: "bibleScrollPosition"), "950")
+            XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "8")
+        }
+    }
+
+    /// A scroll that does not stop is saved as it goes: an app that ends with no warning
+    /// loses half a second and not the whole of it.
+    @MainActor
+    func testALongScrollIsSavedAsItGoes() async throws {
+        let standard = UserDefaults.standard
+        let keys = [Defaults.lastRef, Defaults.bibleVersePosition, "bibleScrollPosition"]
+        let saved = keys.map { standard.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { standard.set(value, forKey: key) } }
+        let pane = ReaderPaneModel(mode: .bible)
+        pane.scrollPhaseChanged(isMoving: true, from: pane.scrollSurface)
+        scroll(pane, to: 340, verse: 5)
+        let saving = try XCTUnwrap(pane.savingTask)
+        // One wait, however many reports.
+        scroll(pane, to: 380, verse: 6)
+        XCTAssertEqual(pane.savingTask, saving)
+        await saving.value
+        XCTAssertEqual(standard.string(forKey: "bibleScrollPosition"), "380")
+        XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "6")
+        XCTAssertNil(pane.savingTask)
+    }
+
+    /// What is waiting to be saved is a place in the past as soon as something else says
+    /// where the reader is to be. Saved after it, it would go over the newer place: the
+    /// next launch, or the next display toggle, would open at a verse of the chapter left.
+    @MainActor
+    func testAPlaceNotYetSavedNeverGoesOverANewerOne() {
+        withPreservedReadingKeys { standard in
+            standard.set("Genesis 1", forKey: Defaults.lastRef)
+            let session = AppSession()
+            let workspace = ReadingWorkspaceModel(session: session)
+            workspace.redisplay(pane: .bible, restore: .verse)
+            let pane = workspace.bible
+            var moves = 0
+            // Each to a place of its own: a report of the same one says nothing new.
+            @MainActor func moveMidway() {
+                pane.scrollPhaseChanged(isMoving: true, from: pane.scrollSurface)
+                pane.userBeganScrolling()
+                moves += 1
+                scroll(pane, to: 1200 + CGFloat(moves) * 10, verse: 10 + moves)
+            }
+            @MainActor func settle(_ verse: String, _ offset: String?, _ message: String,
+                        line: UInt = #line) {
+                XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), verse,
+                               message, line: line)
+                if let offset {
+                    XCTAssertEqual(standard.string(forKey: "bibleScrollPosition"), offset,
+                                   message, line: line)
+                }
+                XCTAssertNil(pane.savingTask, message, line: line)
+                pane.savePosition()
+                XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), verse,
+                               message, line: line)
+            }
+
+            moveMidway()
+            workspace.nextChapter()
+            settle("1", "0", "A page turn")
+
+            moveMidway()
+            workspace.selectReference(bookName: "Genesis", chapter: 1, verse: 4)
+            settle("4", nil, "The reference picker")
+
+            moveMidway()
+            session.replayPendingURL()
+            XCTAssertTrue(session.open(URL(string: "sword://Bible/John%203:16")))
+            settle("16", nil, "A link")
+
+            // A switch to the commentary leaves the Bible where it had got to.
+            moveMidway()
+            workspace.mode = .commentary
+            settle("14", "1240", "A switch of panes")
+            workspace.mode = .bible
+
+            // And a redisplay goes by the place on screen, not the one saved before it.
+            pane.scrollPhaseChanged(isMoving: false, from: pane.scrollSurface)
+            scroll(pane, to: 300, verse: 3)
+            moveMidway()
+            workspace.redisplayWithDefaults()
+            XCTAssertEqual(standard.string(forKey: Defaults.bibleVersePosition), "15")
+        }
+    }
+
     // MARK: Page-turn slide
 
     /// The scroll view a page turn leaves stays on screen until its slide ends,
